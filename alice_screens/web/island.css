@@ -1,0 +1,159 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Segoe UI Variable Display", "SF Pro Rounded", system-ui, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12px;
+}
+
+/* пилюля «динамического острова»: выезжает сверху, живёт пару секунд и прячется сама */
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 18px 11px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(30, 23, 44, 0.9), rgba(15, 11, 23, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  backdrop-filter: blur(18px) saturate(1.25);
+  color: #f5f0ea;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  opacity: 0;
+  transform: translateY(-170%) scale(0.9);
+  transform-origin: 50% 0;
+  transition: transform 0.45s cubic-bezier(0.22, 1.3, 0.36, 1), opacity 0.28s ease;
+  will-change: transform, opacity;
+}
+
+/* без поддержки размытия подложка чуть плотнее, чтобы текст не терялся на светлых обоях */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .pill {
+    background: linear-gradient(180deg, rgba(30, 23, 44, 0.97), rgba(15, 11, 23, 0.95));
+  }
+}
+
+/* цветной ободок и мягкое свечение своего оттенка для каждого типа события */
+.pill[data-kind="layout"] {
+  border-color: rgba(182, 144, 255, 0.38);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), 0 0 26px rgba(182, 144, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.pill[data-kind="notice"] {
+  border-color: rgba(255, 154, 122, 0.38);
+  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), 0 0 26px rgba(255, 154, 122, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* блик, пробегающий по пилюле при появлении */
+.pill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.16) 50%, transparent 65%);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+.pill.on {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+.pill.on::after {
+  animation: islandsheen 0.9s ease-out 0.1s both;
+}
+@keyframes islandsheen {
+  to { transform: translateX(100%); }
+}
+
+/* тонкая полоска-таймер внизу пилюли: сколько ещё она пробудет на экране */
+.pill .bar {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #b690ff, #ff9a7a);
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+}
+.pill.on .bar {
+  opacity: 0.75;
+  animation: islandtimer 2.6s linear forwards;
+}
+@keyframes islandtimer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.ico {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: #b690ff;
+  filter: drop-shadow(0 0 6px rgba(182, 144, 255, 0.55));
+}
+.pill[data-kind="notice"] .ico {
+  color: #ff9a7a;
+  filter: drop-shadow(0 0 6px rgba(255, 154, 122, 0.6));
+}
+.pill.on .ico {
+  animation: iconpop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes iconpop {
+  0% { transform: scale(0.5) rotate(-20deg); opacity: 0.2; }
+  100% { transform: none; opacity: 1; }
+}
+
+.ico svg {
+  width: 21px;
+  height: 21px;
+}
+
+.txt {
+  min-width: 46px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: rgba(245, 240, 234, 0.52);
+}
+
+.hint:empty {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill,
+  .pill .bar,
+  .pill::after,
+  .pill.on .ico {
+    transition: opacity 0.2s;
+    animation: none !important;
+  }
+}

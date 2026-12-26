@@ -1,0 +1,440 @@
+:root{
+  --ink:#f5f0ea;
+  --muted:rgba(245,240,234,.64);
+  --base:#17141c;
+  --alice:#b690ff;
+  --coral:#ff9a7a;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden}
+body{
+  background:var(--base);color:var(--ink);overflow:hidden;
+  font-family:"Segoe UI Variable Display","SF Pro Rounded",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+}
+/* в окне и на экране ожидания курсор прячется, если мышь долго не двигают */
+body.cursor-idle,body.cursor-idle *{cursor:none !important}
+.backdrop{
+  position:fixed;inset:-12%;
+  background:
+    radial-gradient(60% 50% at 25% 20%,rgba(182,144,255,.45),transparent 70%),
+    radial-gradient(50% 50% at 80% 80%,rgba(255,150,120,.30),transparent 70%),
+    var(--base);
+}
+/* медленно плывущие цветные пятна: фон «дышит», даже когда нет обложки */
+.backdrop::before{
+  content:"";position:absolute;inset:-8%;
+  background:
+    radial-gradient(38% 42% at 72% 22%,rgba(120,170,255,.20),transparent 70%),
+    radial-gradient(34% 38% at 18% 78%,rgba(182,144,255,.20),transparent 70%),
+    radial-gradient(30% 34% at 55% 90%,rgba(255,154,122,.14),transparent 70%);
+  animation:aurora 26s ease-in-out infinite alternate;will-change:transform;
+}
+@keyframes aurora{0%{transform:translate3d(-3%,2%,0) scale(1)}50%{transform:translate3d(3%,-3%,0) scale(1.08)}100%{transform:translate3d(-2%,3%,0) scale(1.03)}}
+.backdrop::after{
+  content:"";position:absolute;inset:0;
+  background-image:var(--cover,none);background-size:cover;background-position:center;
+  filter:blur(60px) saturate(1.35) brightness(.55);
+  transform:scale(1.06);transition:transform 1.2s ease;
+}
+/* пока играет музыка, размытая обложка на фоне едва заметно приближается */
+body.is-playing .backdrop::after{animation:bgbreath 14s ease-in-out infinite alternate}
+@keyframes bgbreath{to{transform:scale(1.14)}}
+.shade{
+  position:fixed;inset:0;
+  background:
+    radial-gradient(120% 90% at 50% 40%,transparent 42%,rgba(8,6,12,.42) 100%),
+    linear-gradient(to bottom,rgba(10,8,14,.15),rgba(10,8,14,.55));
+}
+
+/* спектрограмма реального звука: рисуется на canvas по краям, под интерфейсом */
+.viz{
+  position:fixed;inset:0;width:100%;height:100%;
+  pointer-events:none;opacity:0;transition:opacity .45s ease;
+}
+.viz.show{opacity:1}
+body.is-idle .viz{opacity:0}
+body[data-viz="off"] .viz{display:none}
+
+.stage{
+  /* сколько по высоте занимают текст, полоса прогресса, кнопки и отступы: всё остальное — обложке */
+  --reserve:340px;
+  position:relative;height:100%;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;
+  padding:max(54px,env(safe-area-inset-top)) 24px max(22px,env(safe-area-inset-bottom));
+}
+
+/* верхняя строка: связь, Алиса и кнопки режимов; поверх экрана часов, чтобы можно было выйти */
+.top{
+  position:fixed;z-index:6;transition:opacity .5s;top:max(16px,env(safe-area-inset-top));left:20px;right:20px;
+  display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;color:var(--muted);
+}
+.pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);white-space:nowrap;min-width:0;transition:background .25s}
+/* если WebKit не умеет размывать фон под подложкой, делаем её плотнее, чтобы текст читался */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .pill,.lyrbtn{background:rgba(28,24,36,.72)}
+}
+#connText{overflow:hidden;text-overflow:ellipsis}
+.dot{flex:none}
+.dot{width:8px;height:8px;border-radius:50%;background:#6ee7a0}
+.offline .dot{background:#ff7a7a;animation:dotblink 1.6s ease-in-out infinite}
+@keyframes dotblink{50%{opacity:.35}}
+.alice{display:none;color:var(--ink)}
+.alice .dot{background:var(--alice);box-shadow:0 0 0 0 rgba(182,144,255,.7);animation:pulse 1.4s infinite}
+body[data-alice="LISTENING"] .alice,
+body[data-alice="SPEAKING"] .alice,
+body[data-alice="BUSY"] .alice{display:inline-flex}
+@keyframes pulse{70%{box-shadow:0 0 0 9px rgba(182,144,255,0)}100%{box-shadow:0 0 0 0 rgba(182,144,255,0)}}
+
+/* обложка с пластинкой: без текста песни обложка занимает заметно больше места
+   (и в высоком окне, и в невысоком — вплоть до calc(100vh - запас под элементы плеера)) */
+.art{position:relative;width:min(76vw,54vh,calc(100vh - var(--reserve)),450px);width:min(76vw,54dvh,calc(100dvh - var(--reserve)),450px);aspect-ratio:1;transform:translateX(-11%);flex:none;isolation:isolate;transition:filter .6s ease}
+.slide{
+  position:absolute;top:4%;left:34%;width:92%;height:92%;
+  transition:transform .9s cubic-bezier(.3,.7,.2,1);transform:translateX(-16%);
+}
+.playing .slide{transform:translateX(0)}
+.vinyl{
+  width:100%;height:100%;border-radius:50%;position:relative;
+  background:
+    repeating-radial-gradient(circle,rgba(255,255,255,.05) 0 1px,transparent 1px 4px),
+    conic-gradient(from 30deg,#0c0a10,#2b2635 12%,#0c0a10 25%,#0c0a10 50%,#2b2635 62%,#0c0a10 75%);
+  box-shadow:0 18px 40px rgba(0,0,0,.45);
+  animation:spin 7s linear infinite;animation-play-state:paused;
+}
+.playing .vinyl{animation-play-state:running}
+.vinyl::before{
+  content:"";position:absolute;inset:33%;border-radius:50%;
+  background:var(--cover,none) center/cover,linear-gradient(135deg,#b690ff,#ff9a7a);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
+}
+.vinyl::after{content:"";position:absolute;inset:48.5%;border-radius:50%;background:#17141c}
+@keyframes spin{to{transform:rotate(360deg)}}
+.cover{
+  position:absolute;inset:0;z-index:1;border-radius:16px;overflow:hidden;
+  background:var(--cover,none) center/cover,linear-gradient(135deg,#5b4a8a,#2a2336);
+  box-shadow:0 26px 64px rgba(0,0,0,.52),inset 0 0 0 1px rgba(255,255,255,.06);
+  display:flex;align-items:center;justify-content:center;
+}
+/* блик, медленно пробегающий по обложке */
+.cover::after{
+  content:"";position:absolute;inset:-45%;pointer-events:none;
+  background:linear-gradient(112deg,transparent 42%,rgba(255,255,255,.13) 50%,transparent 58%);
+  transform:translateX(-70%);animation:sheen 8s ease-in-out infinite;
+}
+@keyframes sheen{0%,58%{transform:translateX(-70%)}86%,100%{transform:translateX(70%)}}
+.cover svg{width:34%;fill:rgba(255,255,255,.35)}
+.has-cover .cover svg{display:none}
+
+/* текст */
+.meta{width:min(86vw,440px);text-align:center;display:flex;flex-direction:column;gap:6px}
+.title{font-size:clamp(22px,5.6vw,28px);font-weight:700;letter-spacing:-.01em;line-height:1.15;text-shadow:0 2px 18px rgba(0,0,0,.35);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.artist{font-size:16px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* прогресс */
+.progress{width:min(86vw,440px)}
+.times{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.live .progress{opacity:.35;pointer-events:none}
+
+input[type=range]{
+  -webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;cursor:pointer;--p:0%;
+}
+input[type=range]::-webkit-slider-runnable-track{
+  height:4px;border-radius:2px;
+  background:linear-gradient(to right,var(--ink) var(--p,0%),rgba(255,255,255,.22) var(--p,0%));
+}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:var(--ink);
+  box-shadow:0 2px 8px rgba(0,0,0,.45);transition:transform .18s ease,box-shadow .2s ease}
+input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.25);box-shadow:0 0 0 6px rgba(182,144,255,.22)}
+input[type=range]:active::-webkit-slider-thumb{transform:scale(1.15);box-shadow:0 0 0 8px rgba(182,144,255,.28)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:rgba(255,255,255,.22)}
+input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--ink)}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:var(--ink);transition:transform .18s ease,box-shadow .2s ease}
+input[type=range]:hover::-moz-range-thumb{transform:scale(1.25);box-shadow:0 0 0 6px rgba(182,144,255,.22)}
+input[type=range]:focus-visible,button:focus-visible{outline:2px solid var(--alice);outline-offset:4px;border-radius:8px}
+
+/* кнопки */
+.controls{display:flex;align-items:center;gap:30px}
+button{all:unset;cursor:pointer;display:grid;place-items:center;border-radius:50%;
+  transition:transform .18s cubic-bezier(.3,1.5,.5,1),background .2s,color .2s,box-shadow .25s}
+button:active{transform:scale(.92)}
+button svg{fill:currentColor}
+.skip{width:54px;height:54px;color:var(--ink)}
+.skip:hover{background:rgba(255,255,255,.11);transform:scale(1.06)}
+.skip:active{transform:scale(.92)}
+.skip svg{width:28px;height:28px}
+.main{width:78px;height:78px;color:#17141c;background:linear-gradient(160deg,#ffffff,#ded6ee);
+  box-shadow:0 12px 30px rgba(0,0,0,.4)}
+.main:hover{transform:scale(1.06);box-shadow:0 14px 36px rgba(0,0,0,.45),0 0 32px 4px rgba(182,144,255,.35)}
+.main:active{transform:scale(.93)}
+.main svg{width:34px;height:34px}
+.main .i-pause{display:none}
+.playing .main .i-pause{display:block}
+.playing .main .i-play{display:none}
+.playing .main{animation:mainglow 3s ease-in-out infinite}
+@keyframes mainglow{
+  0%,100%{box-shadow:0 12px 30px rgba(0,0,0,.4),0 0 0 0 rgba(182,144,255,0)}
+  50%{box-shadow:0 12px 30px rgba(0,0,0,.4),0 0 30px 3px rgba(182,144,255,.38)}
+}
+.offline .controls,.offline .progress{opacity:.35;pointer-events:none}
+
+.volume{display:flex;align-items:center;gap:10px;width:min(62vw,260px);color:var(--muted)}
+.volume svg{width:22px;height:22px;flex:none;fill:currentColor}
+
+/* диалог с Алисой */
+.lyrbtn{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.08);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:var(--ink);font-size:14px;
+  transition:background .2s,color .2s,transform .15s}
+.lyrbtn:hover{background:rgba(255,255,255,.16)}
+.lyrbtn:active{transform:scale(.95)}
+.lyrbtn svg{width:16px;height:16px;fill:currentColor}
+.right{display:flex;gap:8px;align-items:center;flex:none}
+@media (max-width:520px){
+  .lyrbtn .label{display:none}
+  .lyrbtn{padding:8px}
+  .top{left:12px;right:12px;gap:6px}
+  .top .pill{padding:6px 10px;font-size:13px}
+  .right{gap:6px}
+}
+/* на узком телефоне, когда Алиса говорит, длинное имя колонки уступает место её статусу */
+@media (max-width:430px){
+  body:not([data-alice="IDLE"]) #conn{display:none}
+}
+/* текст песни */
+.lyrbtn[aria-pressed=true]{background:var(--ink);color:#17141c}
+.lyrbtn[aria-pressed=true]:hover{background:#fff}
+.lyrbtn.off{display:none}
+.mini{display:none;width:56px;height:56px;flex:none;border-radius:10px;
+  background:var(--cover,none) center/cover,linear-gradient(135deg,#5b4a8a,#2a2336);box-shadow:0 8px 20px rgba(0,0,0,.4)}
+.txt{display:flex;flex-direction:column;gap:6px;min-width:0}
+.lyrics{display:none;min-height:0;overflow:hidden}
+.lyr .art,.lyr .volume{display:none}
+.stage.lyr{justify-content:flex-start;gap:12px;padding-top:max(64px,env(safe-area-inset-top))}
+.lyr .meta{width:min(92vw,520px);flex-direction:row;align-items:center;text-align:left;gap:14px}
+.lyr .mini{display:block}
+.lyr .title{font-size:19px;-webkit-line-clamp:1}
+.lyr .artist{font-size:14px}
+.lyr .progress{width:min(92vw,520px)}
+.lyr .lyrics{display:flex;flex-direction:column;width:min(92vw,520px);flex:1;min-height:0}
+.scroller{position:relative;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent);mask-image:linear-gradient(transparent,#000 14%,#000 86%,transparent)}
+.scroller::-webkit-scrollbar{display:none}
+#lines{padding:40vh 0}
+.l{font-size:clamp(22px,5.6vw,30px);font-weight:700;line-height:1.25;letter-spacing:-.01em;padding:7px 6% 7px 0;
+  overflow-wrap:anywhere;text-wrap:pretty;
+  color:rgba(245,240,234,.36);cursor:pointer;transition:color .35s,transform .35s,filter .35s,text-shadow .35s;transform-origin:left center}
+.l.cur{color:var(--ink);transform:scale(1.04);text-shadow:0 0 26px rgba(182,144,255,.28)}
+.l.gap{height:30px;padding:0;cursor:default}
+.plain .l{font-size:18px;font-weight:500;line-height:1.5;padding:1px 0;color:rgba(245,240,234,.9);cursor:default}
+.plain #lines{padding:9% 0 30%}
+.note{margin:0 auto;padding-top:12vh;text-align:center;color:var(--muted);font-size:16px;max-width:28ch;line-height:1.4}
+.src{font-size:12px;color:var(--muted);text-align:center;padding-top:6px;min-height:18px}
+
+/* невысокие окна (в том числе окно приложения 1280×720 с рамкой): ужимаем отступы и кнопки,
+   но обложку не прячем — она сама подстраивается под свободную высоту через --reserve */
+@media (max-height:900px){
+  .stage{--reserve:330px;gap:16px;padding-top:max(48px,env(safe-area-inset-top));padding-bottom:max(16px,env(safe-area-inset-bottom))}
+}
+@media (max-height:820px){
+  .stage{--reserve:336px;gap:12px;padding-top:max(42px,env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .main{width:72px;height:72px}
+  .main svg{width:31px;height:31px}
+  .skip{width:48px;height:48px}
+  .skip svg{width:25px;height:25px}
+  .controls{gap:26px}
+  .title{font-size:clamp(21px,5.2vw,25px)}
+  .artist{font-size:15px}
+}
+@media (max-height:700px){
+  .stage{--reserve:300px;gap:8px;padding-top:max(38px,env(safe-area-inset-top));padding-bottom:max(10px,env(safe-area-inset-bottom))}
+  .art{width:min(76vw,58vh,calc(100vh - var(--reserve)),450px);width:min(76vw,58dvh,calc(100dvh - var(--reserve)),450px)}
+  .main{width:62px;height:62px}
+  .main svg{width:27px;height:27px}
+  .skip{width:44px;height:44px}
+  .skip svg{width:23px;height:23px}
+  .controls{gap:24px}
+  .meta{gap:3px}
+  .title{font-size:clamp(20px,5vw,23px)}
+  .artist{font-size:14px}
+  .volume svg{width:20px;height:20px}
+}
+@media (max-height:600px){
+  .stage{--reserve:250px;gap:6px;padding-top:max(32px,env(safe-area-inset-top));padding-bottom:max(8px,env(safe-area-inset-bottom))}
+  .art{width:min(76vw,58vh,calc(100vh - var(--reserve)),450px);width:min(76vw,58dvh,calc(100dvh - var(--reserve)),450px)}
+  .main{width:52px;height:52px}
+  .main svg{width:23px;height:23px}
+  .skip{width:38px;height:38px}
+  .skip svg{width:21px;height:21px}
+  .controls{gap:20px}
+  .title{font-size:clamp(19px,4.8vw,21px)}
+  .artist{font-size:13px}
+  .volume svg{width:18px;height:18px}
+}
+/* очень низкий экран (старый маленький телефон): чуть больше отступа сверху, чтобы обложка не заходила под кнопки */
+@media (max-height:500px){
+  .stage{padding-top:max(46px,env(safe-area-inset-top))}
+}
+/* широкий экран: плеер слева, текст справа */
+@media (min-width:820px) and (min-height:561px){
+  .stage.lyr{display:grid;justify-content:center;align-items:center;column-gap:72px;row-gap:14px;
+    grid-template-columns:minmax(300px,400px) minmax(0,560px);
+    grid-template-rows:minmax(0,1fr) auto auto auto auto auto minmax(0,1fr);
+    grid-template-areas:". lyrics" "art lyrics" "meta lyrics" "progress lyrics" "controls lyrics" "volume lyrics" ". lyrics";
+    padding:72px 48px 32px}
+  .lyr .art{display:block;grid-area:art;width:min(100%,360px,38vh);justify-self:center}
+  .lyr .mini{display:none}
+  .lyr .meta{grid-area:meta;width:100%;flex-direction:column;text-align:center}
+  .lyr .title{font-size:26px;-webkit-line-clamp:2}
+  .lyr .artist{font-size:16px}
+  .lyr .progress{grid-area:progress;width:100%}
+  .lyr .controls{grid-area:controls;justify-self:center}
+  .lyr .volume{display:flex;grid-area:volume;justify-self:center}
+  .lyr .lyrics{grid-area:lyrics;width:auto;height:100%}
+  .l{font-size:clamp(26px,2.4vw,34px)}
+}
+/* телефон в горизонтальном положении */
+@media (orientation:landscape) and (max-height:560px){
+  .top{top:max(10px,env(safe-area-inset-top))}
+  .stage{display:grid;align-items:center;column-gap:clamp(20px,4vw,48px);row-gap:10px;
+    padding:54px max(24px,env(safe-area-inset-right)) 14px max(24px,env(safe-area-inset-left));
+    grid-template-columns:auto minmax(0,1fr);
+    grid-template-rows:minmax(0,1fr) auto auto auto auto minmax(0,1fr);
+    grid-template-areas:". ." "art meta" "art progress" "art controls" "art volume" ". ."}
+  /* левая колонка ровно по обложке с выступающим на 26% диском: обложка никогда не обрезается краем экрана */
+  .art{--A:min(76vh,340px,42vw);width:var(--A);height:var(--A);grid-area:art;justify-self:start;aspect-ratio:1;transform:none;margin-right:calc(var(--A)*.26)}
+  .meta{grid-area:meta;width:100%}
+  .title{font-size:22px}
+  .progress{grid-area:progress;width:100%}
+  .controls{grid-area:controls;justify-self:center;gap:20px}
+  .volume{grid-area:volume;justify-self:center;width:min(100%,260px)}
+  .main{width:62px;height:62px}.main svg{width:28px;height:28px}
+  .skip{width:44px;height:44px}
+  .stage.lyr{column-gap:clamp(20px,4vw,48px);row-gap:8px;padding-top:50px;
+    grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);
+    grid-template-rows:minmax(0,1fr) auto auto auto minmax(0,1fr);
+    grid-template-areas:". lyrics" "meta lyrics" "progress lyrics" "controls lyrics" ". lyrics"}
+  .lyr .meta,.lyr .progress{width:100%}
+  .lyr .title{font-size:18px}
+  .lyr .lyrics{grid-area:lyrics;width:auto;height:100%}
+  .l{font-size:clamp(20px,6.4vh,28px)}
+}
+/* совсем маленький телефон в горизонтальном положении */
+@media (orientation:landscape) and (max-height:560px) and (max-width:600px){
+  .stage{column-gap:16px;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+  .art{--A:min(76vh,40vw)}
+  .title{font-size:18px}
+  .artist{font-size:13px}
+  .main{width:50px;height:50px}
+  .main svg{width:23px;height:23px}
+  .skip{width:36px;height:36px}
+  .skip svg{width:20px;height:20px}
+  .controls{gap:14px}
+}
+/* экран ожидания */
+.idle{position:fixed;inset:0;z-index:3;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  background:radial-gradient(80% 70% at 50% 45%,#17131f,#0f0d14 70%);
+  opacity:0;visibility:hidden;transform:scale(1.03);transition:opacity .7s,visibility .7s,transform 1.2s cubic-bezier(.2,.8,.2,1)}
+.is-idle .idle{opacity:1;visibility:visible;transform:none}
+.idle::before{content:"";position:absolute;inset:-25%;
+  background:radial-gradient(40% 40% at 25% 25%,rgba(182,144,255,.24),transparent 70%),radial-gradient(40% 40% at 78% 80%,rgba(255,150,120,.16),transparent 70%);
+  animation:drift 60s ease-in-out infinite alternate}
+@keyframes drift{to{transform:translate(6%,-4%) rotate(10deg) scale(1.1)}}
+.clockbox{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:center;gap:1.6vmin;transition:transform 5s ease-in-out;padding:0 4vw;text-align:center}
+/* мягкие цветные пятна позади часов */
+.clockbox::before,.clockbox::after{content:"";position:absolute;z-index:-1;border-radius:50%;filter:blur(70px);pointer-events:none}
+.clockbox::before{width:48vmin;height:48vmin;left:-14vmin;top:-12vmin;background:rgba(182,144,255,.20);animation:orb 14s ease-in-out infinite alternate}
+.clockbox::after{width:40vmin;height:40vmin;right:-12vmin;bottom:-10vmin;background:rgba(255,154,122,.14);animation:orb 18s ease-in-out -6s infinite alternate-reverse}
+@keyframes orb{to{transform:translate(12%,10%) scale(1.25)}}
+.is-idle .clockbox{animation:idleIn .9s cubic-bezier(.2,.8,.2,1)}
+@keyframes idleIn{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+.clock{display:flex;align-items:baseline;font-size:min(34vmin,26vw);font-weight:300;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
+.colon{padding:0 .05em;animation:blink 2s steps(1) infinite}
+@keyframes blink{50%{opacity:.25}}
+.date{font-size:max(16px,min(5.2vmin,4.2vw));color:var(--muted)}
+.date::first-letter{text-transform:uppercase}
+.istatus{display:inline-flex;align-items:center;gap:10px;margin-top:2.4vmin;font-size:max(14px,min(3.4vmin,3.2vw));color:var(--muted)}
+.istatus:empty{display:none}
+.istatus::before{content:"";width:9px;height:9px;border-radius:50%;background:#6ee7a0;animation:statuspulse 2.6s ease-in-out infinite}
+.istatus[data-bad="1"]::before{background:#ff7a7a}
+@keyframes statuspulse{50%{opacity:.45;transform:scale(.85)}}
+.ihint{font-size:max(13px,min(2.8vmin,2.8vw));color:var(--muted);opacity:.7}
+.inow{position:absolute;left:5vw;right:5vw;bottom:max(18px,env(safe-area-inset-bottom));text-align:center;color:var(--muted);font-size:max(13px,min(2.8vmin,2.8vw));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.01em}
+.sec{font-size:.3em;font-weight:400;opacity:.55;margin-left:.2em}
+
+/* ---- анимации ---- */
+/* аура Алисы вокруг обложки: слушает (расходящиеся кольца), думает (бегущая дуга), отвечает (дыхание) */
+@property --ang{syntax:"<angle>";inherits:false;initial-value:0deg}
+.art::before,.art::after{
+  content:"";position:absolute;inset:-3%;border-radius:20px;border:2px solid var(--alice);
+  opacity:0;pointer-events:none;z-index:0;
+}
+body[data-alice="LISTENING"] .art::before,
+body[data-alice="LISTENING"] .art::after{animation:ripple 1.9s ease-out infinite}
+body[data-alice="LISTENING"] .art::after{animation-delay:.95s}
+body[data-alice="BUSY"] .art::before{
+  inset:-5px;border:0;padding:3px;opacity:1;
+  background:conic-gradient(from var(--ang,0deg),transparent 0 60%,var(--alice));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  animation:sweep 1.3s linear infinite;
+}
+body[data-alice="SPEAKING"] .art::before{
+  inset:0;border:0;box-shadow:0 0 46px 8px rgba(182,144,255,.55);animation:breathe 1.2s ease-in-out infinite alternate;
+}
+@keyframes ripple{0%{transform:scale(1);opacity:.75}100%{transform:scale(1.3);opacity:0}}
+@keyframes sweep{to{--ang:360deg}}
+@keyframes breathe{from{opacity:.25;transform:scale(1)}to{opacity:1;transform:scale(1.05)}}
+
+/* прогресс-кольцо вокруг обложки: тонкая дуга на заднем плане показывает реальную позицию трека */
+.ring{
+  position:absolute;left:50%;top:50%;width:112%;height:112%;z-index:-1;
+  pointer-events:none;opacity:0;transform:translate(-50%,-50%) rotate(-90deg);
+  transition:opacity .45s ease;
+}
+.playing .ring{opacity:1}
+.ring circle{fill:none;stroke-width:.7;stroke-linecap:round}
+.ring-bg{stroke:rgba(255,255,255,.05)}
+.ring-fg{
+  stroke:var(--ring,var(--alice));stroke-dasharray:301.6;stroke-dashoffset:301.6;
+  opacity:.5;
+  transition:stroke-dashoffset .25s linear,stroke .6s ease;
+}
+
+/* смена трека: обложка выезжает, название всплывает */
+.cover.swap{animation:coverin .65s cubic-bezier(.2,.8,.2,1)}
+.txt.swap{animation:txtin .5s ease both}
+@keyframes coverin{from{opacity:0;transform:scale(.88) rotate(-3deg)}to{opacity:1;transform:none}}
+@keyframes txtin{from{opacity:0;transform:translateY(8px);filter:blur(4px)}to{opacity:1;transform:none;filter:blur(0)}}
+
+/* текст песни: рядом с текущей строкой ярче, дальше тусклее и мягче; текущая строка «въезжает» */
+.l[data-d="1"]{color:rgba(245,240,234,.55)}
+.l[data-d="2"]{color:rgba(245,240,234,.45)}
+.l[data-d="3"]{color:rgba(245,240,234,.34);filter:blur(.7px)}
+.l[data-d="4"],.l[data-d="5"],.l[data-d="6"]{color:rgba(245,240,234,.26);filter:blur(1.4px)}
+.scroller.user .l{filter:none}
+.l.cur{animation:linein .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes linein{from{transform:translateY(10px) scale(1)}to{transform:scale(1.04)}}
+
+/* обложка «оседает» на паузе и пружинит при возобновлении */
+.cover{transition:transform .55s cubic-bezier(.3,1.5,.5,1),filter .45s}
+.stage:not(.playing) .cover{transform:scale(.94);filter:saturate(.75) brightness(.88)}
+/* нет связи: обложка блёкнет */
+.stage.offline .art{filter:grayscale(.5) brightness(.75)}
+
+/* значок плей/пауза «выскакивает» при смене */
+.main .i-play,.playing .main .i-pause{animation:iconpop .35s cubic-bezier(.3,1.6,.5,1)}
+@keyframes iconpop{from{transform:scale(.55) rotate(-18deg);opacity:.2}to{transform:none;opacity:1}}
+
+@media (prefers-reduced-motion:reduce){
+  .vinyl,.alice .dot,.idle::before,.colon,.backdrop::before,.cover::after,.istatus::before,
+  .clockbox::before,.clockbox::after,.playing .main,.cover.swap,.txt.swap,.l.cur,
+  .main .i-play,.playing .main .i-pause,.is-idle .clockbox,.offline .dot,body.is-playing .backdrop::after{animation:none !important}
+  .slide,.cover,.l,.idle,.backdrop::after,.art,.lyrbtn,.skip,.main,.ring{transition:none}
+  .ring-fg{transition:none}
+  .stage:not(.playing) .cover{transform:none}
+  .is-idle .idle{transform:none}
+  .art::before,.art::after{animation:none}
+  body[data-alice="LISTENING"] .art::before,
+  body[data-alice="SPEAKING"] .art::before{opacity:.8}
+}

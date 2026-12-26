@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Alice Screens: управление</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='8' fill='%2317141c'/%3E%3Ccircle cx='12' cy='12' r='6' fill='%23b690ff'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%2317141c'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/control.css">
+</head>
+<body>
+<div class="bg"></div>
+<main class="wrap">
+  <header>
+    <h1><span class="logo" aria-hidden="true"></span>Alice Screens</h1>
+    <span class="pill" id="conn"><i class="dot"></i><span id="connText">Подключение…</span></span>
+  </header>
+
+  <section class="card now" id="now" aria-label="Сейчас играет">
+    <div class="cover" id="nCover"></div>
+    <div class="ninfo">
+      <div class="ntitle-row"><span class="neq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div class="ntitle" id="nTitle">Нет данных</div></div>
+      <div class="nartist" id="nArtist"></div>
+      <div class="nbar" id="nBar" title="Перемотать"><i id="nFill"></i></div>
+      <div class="ntimes"><span id="nT0">0:00</span><span id="nT1">0:00</span></div>
+    </div>
+    <div class="nctl">
+      <button class="ib" id="bPrev" aria-label="Предыдущий"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.7v12.6a.8.8 0 0 1-1.25.66L9.6 12.66a.8.8 0 0 1 0-1.32l9.15-6.3A.8.8 0 0 1 20 5.7z"/></svg></button>
+      <button class="ib main" id="bPlay" aria-label="Играть или пауза"><svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10-6.5a1 1 0 0 0 0-1.72l-10-6.5A1 1 0 0 0 8 5.5z"/></svg><svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+      <button class="ib" id="bNext" aria-label="Следующий"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.7v12.6a.8.8 0 0 0 1.25.66l9.15-6.3a.8.8 0 0 0 0-1.32L5.25 5.04A.8.8 0 0 0 4 5.7z"/></svg></button>
+    </div>
+    <label class="vol"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/></svg><input type="range" id="nVol" min="0" max="1" step="0.01" aria-label="Громкость"></label>
+  </section>
+
+  <section>
+    <div class="sechead">
+      <h2>Экраны</h2>
+      <div class="bulk" role="group" aria-label="Все экраны">Все:
+        <button data-bulk="auto">Авто</button><button data-bulk="player">Плеер</button><button data-bulk="idle">Часы</button>
+      </div>
+    </div>
+    <div class="grid" id="displays"></div>
+    <p class="empty" id="noDisplays" hidden>Пока нет ни одного экрана. Откройте адрес из раздела ниже на телефоне или компьютере.</p>
+  </section>
+
+  <section id="voiceSec">
+    <h2>Голос и уведомления</h2>
+    <form class="card voice" id="voiceForm" autocomplete="off">
+      <input type="text" id="voiceText" maxlength="500" placeholder="Фраза для Алисы или текст уведомления" aria-label="Текст">
+      <div class="vrow">
+        <button class="primary" type="button" data-voice="say" title="Алиса произнесёт текст вслух (POST /api/say)">Сказать вслух</button>
+        <button class="ghost" type="button" data-voice="text" title="Как если бы вы сказали это Алисе (POST /api/command)">Команда Алисе</button>
+        <button class="ghost" type="button" data-voice="notice" title="Пилюля сверху на рабочем столе (POST /api/notice)">Уведомление на ПК</button>
+      </div>
+      <p class="hint">«Команда» выполняется как голосовая, например «включи джаз» или «поставь таймер на 10 минут».
+        Уведомление на ПК показывает первые 24 символа. Те же действия доступны по REST: <code>/api/say</code>,
+        <code>/api/command</code>, <code>/api/notice</code>.</p>
+    </form>
+  </section>
+
+  <section id="phonesSec">
+    <div class="sechead"><h2>Телефоны по USB</h2><button class="ghost" id="phonesRefresh">Обновить</button></div>
+    <div class="grid" id="phones"></div>
+  </section>
+
+  <section>
+    <h2>Добавить экран</h2>
+    <p class="hint">Откройте один из адресов в браузере устройства, которое подключено к этой же сети:</p>
+    <div class="urls" id="urls"></div>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="keybox" id="keybox" hidden>
+  <div class="card">
+    <h2>Нужен ключ доступа</h2>
+    <p class="hint">Не удаётся подключиться. Если в настройках задан control_key, введите его.</p>
+    <input type="password" id="keyInput" placeholder="control_key" autocomplete="off">
+    <button class="primary" id="keyOk">Войти</button>
+  </div>
+</div>
+<script src="/static/control.js"></script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+/* Режим виджета (?widget=1): компактная раскладка «обложка с диском слева, плеер справа»
+   и облегчённая отрисовка (без размытия фона под кнопками, без маски и blur в тексте песни). */
+
+/* ---- раскладка: размеры считаются от размера окна, диск не заходит на текст ---- */
+html[data-widget] .stage:not(.lyr){
+  --a:min(calc(100vh - 40px),34vw);               /* сторона обложки */
+  display:grid;justify-content:stretch;align-items:center;
+  grid-template-columns:calc(var(--a)*1.28) minmax(0,1fr);   /* обложка + выступающий диск */
+  grid-template-rows:auto minmax(0,1fr) auto auto auto;
+  grid-template-areas:"art top" "art meta" "art progress" "art controls" "art volume";
+  gap:6px 14px;padding:16px 18px;
+}
+html[data-widget] .stage:not(.lyr) .art{
+  grid-area:art;justify-self:start;align-self:center;width:var(--a);height:var(--a);transform:none;
+}
+html[data-widget] .stage:not(.lyr) .top{
+  position:static;grid-area:top;justify-content:flex-end;font-size:12px;min-width:0;
+}
+/* в виджете на экране часов верхние кнопки тоже должны оставаться доступными */
+html[data-widget] body.is-idle .stage .top{
+  position:fixed;grid-area:auto;width:auto;left:auto;right:10px;top:10px;justify-content:flex-end;
+}
+html[data-widget] .stage:not(.lyr) .meta{grid-area:meta;width:100%;text-align:left;align-self:end;gap:3px}
+html[data-widget] .stage:not(.lyr) .title{font-size:clamp(16px,calc(var(--a)*.13),24px)}
+html[data-widget] .stage:not(.lyr) .artist{font-size:clamp(12px,calc(var(--a)*.08),15px)}
+html[data-widget] .stage:not(.lyr) .progress{grid-area:progress;width:100%}
+html[data-widget] .stage:not(.lyr) .controls{grid-area:controls;justify-self:start;gap:14px}
+html[data-widget] .stage:not(.lyr) .main{width:52px;height:52px}
+html[data-widget] .stage:not(.lyr) .main svg{width:26px;height:26px}
+html[data-widget] .stage:not(.lyr) .skip{width:40px;height:40px}
+html[data-widget] .stage:not(.lyr) .skip svg{width:24px;height:24px}
+html[data-widget] .stage:not(.lyr) .volume{display:flex;grid-area:volume;width:100%}
+html[data-widget] .lyrbtn .label{display:none}
+html[data-widget] .lyrbtn{padding:6px 8px}
+html[data-widget] .pill{padding:4px 9px}
+
+/* ---- облегчённая отрисовка ---- */
+html[data-widget] .pill,
+html[data-widget] .lyrbtn{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(0,0,0,.32)}
+html[data-widget] .ring-fg{filter:none;transition:none}
+html[data-widget] .lyrbtn[aria-pressed=true]{background:var(--ink);color:#17141c}
+html[data-widget] .scroller{-webkit-mask-image:none;mask-image:none}          /* маска перерисовывается при каждом кадре прокрутки */
+html[data-widget] .l[data-d]{filter:none}
+html[data-widget] .l{transition:color .35s}
+html[data-widget] .l.cur{animation:none;transform:none}
+html[data-widget] .vinyl{will-change:transform;box-shadow:0 8px 18px rgba(0,0,0,.4)}
+html[data-widget] .slide{will-change:transform}
+html[data-widget] .cover{box-shadow:0 10px 24px rgba(0,0,0,.45)}
+html[data-widget] .backdrop{will-change:transform}
+/* «Алиса думает»: вместо бегущей дуги (перерисовка каждый кадр) — дышащее кольцо */
+html[data-widget] body[data-alice="BUSY"] .art::before{
+  inset:-3%;padding:0;border:2px solid var(--alice);background:none;-webkit-mask:none;mask:none;
+  opacity:1;animation:breathe 1s ease-in-out infinite alternate;
+}
+/* фоновые и декоративные анимации в виджете выключены: важна плавность и минимум перерисовок */
+html[data-widget] .backdrop::before,
+html[data-widget] .backdrop::after,
+html[data-widget] .cover::after,
+html[data-widget] .playing .main{animation:none}
+html[data-widget] .backdrop::after{transform:none}
+
+/* совсем маленький виджет (высота до 250 px): громкость убираем, кнопки и отступы ужимаем,
+   чтобы строки не наезжали друг на друга */
+@media (max-height:250px){
+  html[data-widget] .stage:not(.lyr){--a:min(calc(100vh - 24px),34vw);gap:4px 12px;padding:10px 14px}
+  html[data-widget] .stage:not(.lyr) .volume{display:none}
+  html[data-widget] .stage:not(.lyr) .main{width:44px;height:44px}
+  html[data-widget] .stage:not(.lyr) .main svg{width:22px;height:22px}
+  html[data-widget] .stage:not(.lyr) .skip{width:34px;height:34px}
+  html[data-widget] .stage:not(.lyr) .skip svg{width:20px;height:20px}
+  html[data-widget] .stage:not(.lyr) .controls{gap:10px}
+}

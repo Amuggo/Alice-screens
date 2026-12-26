@@ -1,0 +1,33 @@
+# Скопируйте в config.toml (рядом с проектом) или в ~/.alice-screens/config.toml
+
+[server]
+host = "0.0.0.0"          # 127.0.0.1: доступ только с этого компьютера
+port = 8080
+control_key = ""          # ключ доступа к панели управления и REST API; задайте, если сеть не только ваша
+display_controls = true   # можно ли управлять музыкой с самих экранов (кнопки плеера)
+
+[station]
+# Токен можно передавать переменной окружения YANDEX_TOKEN (она важнее этого файла).
+token = "y0_AgAAAAB2-WK8AAG8XgAAAAEYckO1AABDLLRyxhJKZ5nIXZ9e97e1nzt6_w"
+device_id = "L003MX600DN7QG"          # нужны, если в аккаунте несколько колонок: alice-screens --list
+platform = "yandexmicro"
+# ip = ""                 # если автопоиск по сети не находит колонку
+
+[lyrics]
+enabled = true            # тексты песен берутся из LRCLIB
+
+[adb]
+enabled = false           # открывать плеер на Android-телефонах, подключённых по USB
+# serial = ""             # если телефонов несколько
+stay_on = false           # не гасить экран телефона, пока он на USB
+
+[desktop]
+notices = true            # показывать раскладку клавиатуры в «динамическом острове» на ПК
+window = false            # Linux: открыть экран в окне (то же, что --window)
+fullscreen = false        # окно сразу на весь экран
+island = false            # Linux: «динамический остров» поверх рабочего стола (то же, что --island)
+widget = false            # Linux: экран виджетом в углу главного монитора (то же, что --widget)
+widget_size = "480x300"
+# widget_pos = "100,100"  # X,Y на главном мониторе; по умолчанию правый нижний угол
+widget_on_top = false     # true: поверх окон; false: под ними, как виджет рабочего стола
+

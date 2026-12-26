@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Алиса</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='8' fill='%2317141c'/%3E%3Ccircle cx='12' cy='12' r='6' fill='%23b690ff'/%3E%3Ccircle cx='12' cy='12' r='2' fill='%2317141c'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/display.css">
+<link rel="stylesheet" href="/static/overlay.css">
+<link rel="stylesheet" href="/static/widget.css">
+<script>if(/[?&]widget\b/.test(location.search))document.documentElement.dataset.widget="1"</script>
+</head>
+<body data-alice="IDLE" data-viz="both">
+<div class="backdrop"></div><div class="shade"></div>
+<canvas class="viz" id="viz" aria-hidden="true"></canvas>
+<audio id="vizAudio" preload="auto" playsinline></audio>
+
+<main class="stage offline" id="stage">
+  <div class="top">
+    <span class="pill" id="conn"><span class="dot"></span><span id="connText">Нет связи со станцией</span></span>
+    <span class="right">
+      <span class="pill alice"><span class="dot"></span><span id="aliceText"></span></span>
+      <button class="lyrbtn" id="idleBtn" aria-label="Экран ожидания с часами" title="Часы (I)" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
+        <span class="label">Часы</span>
+      </button>
+      <button class="lyrbtn" id="lyrBtn" aria-label="Показать текст песни" title="Текст песни (L)" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 11h16M4 16h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+        <span class="label">Текст</span>
+      </button>
+    </span>
+  </div>
+
+  <div class="art">
+    <div class="slide"><div class="vinyl"></div></div>
+    <div class="cover">
+      <svg viewBox="0 0 24 24"><path d="M9 3v11.3A3.5 3.5 0 1 0 11 17.5V8h6V3z"/></svg>
+    </div>
+    <svg class="ring" viewBox="0 0 100 100" aria-hidden="true">
+      <circle class="ring-bg" cx="50" cy="50" r="48"/>
+      <circle class="ring-fg" id="ringFg" cx="50" cy="50" r="48"/>
+    </svg>
+  </div>
+
+  <div class="meta">
+    <div class="mini"></div>
+    <div class="txt">
+      <div class="title" id="title">Ничего не играет</div>
+      <div class="artist" id="artist">Скажите: «Алиса, включи музыку»</div>
+    </div>
+  </div>
+
+  <div class="lyrics">
+    <div class="scroller" id="scroller"><div id="lines"></div></div>
+    <div class="src" id="lsrc"></div>
+  </div>
+
+  <div class="progress">
+    <input id="seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Позиция в треке">
+    <div class="times"><span id="tNow">0:00</span><span id="tAll">0:00</span></div>
+  </div>
+
+  <div class="controls">
+    <button class="skip" id="prev" aria-label="Предыдущий трек">
+      <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5.7v12.6a.8.8 0 0 1-1.25.66L9.6 12.66a.8.8 0 0 1 0-1.32l9.15-6.3A.8.8 0 0 1 20 5.7z"/></svg>
+    </button>
+    <button class="main" id="toggle" aria-label="Играть или пауза">
+      <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10-6.5a1 1 0 0 0 0-1.72l-10-6.5A1 1 0 0 0 8 5.5z"/></svg>
+      <svg class="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>
+    </button>
+    <button class="skip" id="next" aria-label="Следующий трек">
+      <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5.7v12.6a.8.8 0 0 0 1.25.66l9.15-6.3a.8.8 0 0 0 0-1.32L5.25 5.04A.8.8 0 0 0 4 5.7z"/></svg>
+    </button>
+  </div>
+
+  <div class="volume">
+    <svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4z"/><path d="M15 9a4 4 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <input id="vol" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Громкость">
+  </div>
+</main>
+
+<section class="idle" id="idle" aria-label="Экран ожидания">
+  <div class="clockbox" id="clockbox">
+    <div class="clock"><span id="cH">00</span><span class="colon">:</span><span id="cM">00</span><span class="sec" id="cX"></span></div>
+    <div class="date" id="cDate"></div>
+    <div class="istatus" id="istatus"></div>
+    <div class="ihint" id="ihint"></div>
+  </div>
+  <div class="inow" id="inow"></div>
+</section>
+
+<script src="/static/display.js"></script>
+</body>
+</html>

@@ -1,0 +1,68 @@
+/* Режим оверлея для рабочего стола: окно прозрачное, видим только экран ожидания.
+   Включается через ?overlay=1 (так его открывает desktop-оболочка). */
+
+html[data-overlay] body {
+  background: transparent !important;
+}
+
+/* плеер в оверлее не показываем: на рабочем столе нужен экран ожидания */
+html[data-overlay] .backdrop,
+html[data-overlay] .shade,
+html[data-overlay] .viz,
+html[data-overlay] .stage {
+  display: none !important;
+}
+
+/* сам экран ожидания: полупрозрачная подложка, чтобы рабочий стол проглядывал */
+html[data-overlay] .idle {
+  background: rgba(10, 8, 16, 0.62);
+  -webkit-backdrop-filter: blur(28px) saturate(1.15);
+  backdrop-filter: blur(28px) saturate(1.15);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.6s ease, visibility 0.6s;
+}
+
+/* показываем только когда оболочка сообщила, что ПК простаивает */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-overlay] .idle { background: rgba(10, 8, 16, 0.9); }
+}
+
+html[data-overlay][data-overlay-visible="1"] .idle {
+  opacity: 1;
+  visibility: visible;
+}
+
+/* в оверлее подсветка фона спокойнее, чем на телефоне */
+html[data-overlay] .idle::before {
+  opacity: 0.75;
+}
+
+/* часы не «дрейфуют» вместе с экраном браузера: сдвиг задаёт display.js */
+html[data-overlay] .clockbox {
+  transition: transform 8s ease-in-out;
+}
+
+/* в оверлее нет верхней панели с кнопками */
+html[data-overlay] .top {
+  display: none !important;
+}
+
+/* на мониторе часы не должны занимать пол-экрана */
+html[data-overlay] .clock {
+  font-size: min(16vmin, 11vw);
+}
+
+html[data-overlay] .date {
+  font-size: max(15px, min(3.4vmin, 2.4vw));
+}
+
+html[data-overlay] .istatus {
+  font-size: max(13px, min(2.6vmin, 2vw));
+}
+
+html[data-overlay] .ihint,
+html[data-overlay] .inow {
+  font-size: max(12px, min(2.2vmin, 1.7vw));
+}
+
