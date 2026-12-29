@@ -8,6 +8,17 @@ UA = "alice-screens/1.0 (local viewer for Yandex Station)"
 LRC_TS = re.compile(r"\[(\d{1,3}):(\d{2}(?:[.:]\d{1,3})?)\]")
 
 
+def has_lyrics_text(text: str) -> bool:
+    """Есть ли в строке реальный текст, а не заглушка вроде «...» или пустые отметки."""
+    body = LRC_TS.sub("", text or "")
+    return any(ch.isalnum() for ch in body)
+
+
+def sanitize_synced(lines: list) -> list:
+    """Заменяет строки-заглушки («...», «♪») на пустые, сохраняя их таймкоды как паузы."""
+    return [[t, text if has_lyrics_text(text) else ""] for t, text in lines]
+
+
 def parse_lrc(text: str) -> list:
     """'[01:23.45] строка' -> [[83.45, 'строка'], ...]"""
     out = []
@@ -68,8 +79,11 @@ async def fetch_lyrics(session: ClientSession, artist: str, title: str, duration
             break
     if not rec:
         return None
-    synced = parse_lrc(rec.get("syncedLyrics") or "") or None
+    parsed = parse_lrc(rec.get("syncedLyrics") or "")
+    synced = sanitize_synced(parsed) if any(has_lyrics_text(line) for _, line in parsed) else None
     plain = rec.get("plainLyrics") or None
+    if plain and not has_lyrics_text(plain):
+        plain = None
     if not (synced or plain or rec.get("instrumental")):
         return None
     return {"synced": synced, "plain": plain, "instrumental": bool(rec.get("instrumental")), "source": "LRCLIB"}

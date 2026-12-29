@@ -37,6 +37,11 @@ class Config:
     adb: bool = False
     adb_serial: str = ""
     adb_stay_on: bool = False
+    # визуализация (значения по умолчанию для новых экранов; у каждого экрана свои настройки)
+    viz_activity: float = 1.0     # активность спектрограммы: 0.4..2.0
+    viz_width: float = 1.0        # широта спектрограммы: 0.5..2.0
+    hype: bool = False            # усиленное отображение басов (то же, что --hype)
+    smart: bool = False           # умный режим: сам определяет басы / припев / тишину (то же, что --smart)
     # уведомления на рабочем столе (динамический остров: раскладка и прочее)
     pc_notices: bool = True
     # окна на рабочем столе (Linux): экран в окне и «динамический остров»
@@ -72,6 +77,7 @@ def load_config(path: str | None = None, overrides: dict | None = None) -> Confi
     srv, st = data.get("server", {}), data.get("station", {})
     ly, ad = data.get("lyrics", {}), data.get("adb", {})
     dk = data.get("desktop", {})
+    vz = data.get("viz", {})
     cfg = Config(
         host=str(srv.get("host", "0.0.0.0")),
         port=int(srv.get("port", 8080)),
@@ -87,6 +93,10 @@ def load_config(path: str | None = None, overrides: dict | None = None) -> Confi
         adb=bool(ad.get("enabled", False)),
         adb_serial=str(ad.get("serial", "")),
         adb_stay_on=bool(ad.get("stay_on", False)),
+        viz_activity=max(0.4, min(2.0, float(vz.get("activity", 1.0)))),
+        viz_width=max(0.5, min(2.0, float(vz.get("width", 1.0)))),
+        hype=bool(vz.get("hype", False)),
+        smart=bool(vz.get("smart", False)),
         pc_notices=bool(dk.get("notices", True)),
         window=bool(dk.get("window", False)),
         fullscreen=bool(dk.get("fullscreen", False)),

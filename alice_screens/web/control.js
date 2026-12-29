@@ -112,7 +112,13 @@ const VIZ_OPTS = [
 
 function displayCard(d) {
   const s = d.settings, c = s.clock;
-  const sw = (opt, label, val) => `<label class="sw"><input type="checkbox" data-opt="${opt}" ${val ? 'checked' : ''}><span></span>${label}</label>`;
+  const sw = (opt, label, val, title) => `<label class="sw"${title ? ` title="${esc(title)}"` : ''}><input type="checkbox" data-opt="${opt}" ${val ? 'checked' : ''}><span></span>${label}</label>`;
+  const pct = v => Math.round((Number.isFinite(+v) ? +v : 1) * 100) + '%';
+  const rng = (opt, label, val, min, max) => {
+    const v = Number.isFinite(+val) ? +val : 1;
+    const fill = (v - min) / (max - min) * 100;
+    return `<label class="rng"><span class="rl"><span>${label}</span><b>${pct(v)}</b></span><input type="range" data-opt="${opt}" min="${min}" max="${max}" step="0.05" value="${v}" style="--p:${fill.toFixed(1)}%"></label>`;
+  };
   return `<article class="card disp" data-id="${esc(d.id)}">
     <div class="dhead">
       <span class="ico">${ICONS[d.kind] || ICONS.desktop}</span>
@@ -125,12 +131,16 @@ function displayCard(d) {
     <div class="opts">
       ${sw('lyrics', 'Текст песен', s.lyrics)}${sw('clock.date', 'Дата', c.date)}
       ${sw('clock.seconds', 'Секунды', c.seconds)}${sw('clock.h24', 'Формат 24 ч', c.h24)}
+      ${sw('hype', 'Басы (hype)', s.hype, 'Усиленное отображение басов на басовых треках')}
+      ${sw('smart', 'Умный режим', s.smart, 'Сам определяет по звуку: басы, припев или без эффектов')}
       <label class="sel">Часы при паузе
         <select data-opt="idle_after_pause">${PAUSE_OPTS.map(([v, t]) => `<option value="${v}" ${s.idle_after_pause === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       </label>
       <label class="sel">Визуализация
         <select data-opt="viz">${VIZ_OPTS.map(([v, t]) => `<option value="${v}" ${(s.viz || 'both') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
       </label>
+      ${rng('viz_activity', 'Активность спектра', s.viz_activity, 0.4, 2)}
+      ${rng('viz_width', 'Широта спектра', s.viz_width, 0.5, 2)}
     </div>
     <div class="acts">
       <button data-act="reload" ${d.online ? '' : 'disabled'}>Перезагрузить</button>
@@ -153,6 +163,16 @@ $('#displays').addEventListener('click', e => {
   else if (btn.dataset.act === 'reload') send({cmd: 'display_reload', id});
   else if (btn.dataset.act === 'forget') send({cmd: 'display_forget', id});
 });
+$('#displays').addEventListener('input', e => {
+  const t = e.target;
+  if (!t.matches('input[type=range][data-opt]')) return;
+  const box = t.closest('.rng');
+  if (box) {
+    const out = box.querySelector('b');
+    if (out) out.textContent = Math.round(+t.value * 100) + '%';
+  }
+  t.style.setProperty('--p', ((+t.value - +t.min) / (+t.max - +t.min) * 100).toFixed(1) + '%');
+});
 $('#displays').addEventListener('change', e => {
   const card = e.target.closest('.disp'); if (!card) return;
   const id = card.dataset.id, t = e.target;
@@ -160,6 +180,7 @@ $('#displays').addEventListener('change', e => {
   const opt = t.dataset.opt; if (!opt) return;
   if (opt === 'idle_after_pause') send({cmd: 'display_set', id, patch: {idle_after_pause: +t.value}});
   else if (opt === 'viz') send({cmd: 'display_set', id, patch: {viz: t.value}});
+  else if (opt === 'viz_activity' || opt === 'viz_width') send({cmd: 'display_set', id, patch: {[opt]: +t.value}});
   else if (opt.startsWith('clock.')) send({cmd: 'display_set', id, patch: {clock: {[opt.slice(6)]: t.checked}}});
   else send({cmd: 'display_set', id, patch: {[opt]: t.checked}});
 });

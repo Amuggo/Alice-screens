@@ -1,11 +1,11 @@
-/* Режим виджета (?widget=1): компактная раскладка «обложка с диском слева, плеер справа»
+/* Режим виджета (?widget=1): компактная раскладка «обложка слева, плеер справа»
    и облегчённая отрисовка (без размытия фона под кнопками, без маски и blur в тексте песни). */
 
-/* ---- раскладка: размеры считаются от размера окна, диск не заходит на текст ---- */
+/* ---- раскладка: размеры считаются от размера окна ---- */
 html[data-widget] .stage:not(.lyr){
   --a:min(calc(100vh - 40px),34vw);               /* сторона обложки */
   display:grid;justify-content:stretch;align-items:center;
-  grid-template-columns:calc(var(--a)*1.28) minmax(0,1fr);   /* обложка + выступающий диск */
+  grid-template-columns:var(--a) minmax(0,1fr);   /* обложка + плеер */
   grid-template-rows:auto minmax(0,1fr) auto auto auto;
   grid-template-areas:"art top" "art meta" "art progress" "art controls" "art volume";
   gap:6px 14px;padding:16px 18px;
@@ -43,8 +43,6 @@ html[data-widget] .scroller{-webkit-mask-image:none;mask-image:none}          /*
 html[data-widget] .l[data-d]{filter:none}
 html[data-widget] .l{transition:color .35s}
 html[data-widget] .l.cur{animation:none;transform:none}
-html[data-widget] .vinyl{will-change:transform;box-shadow:0 8px 18px rgba(0,0,0,.4)}
-html[data-widget] .slide{will-change:transform}
 html[data-widget] .cover{box-shadow:0 10px 24px rgba(0,0,0,.45)}
 html[data-widget] .backdrop{will-change:transform}
 /* «Алиса думает»: вместо бегущей дуги (перерисовка каждый кадр) — дышащее кольцо */

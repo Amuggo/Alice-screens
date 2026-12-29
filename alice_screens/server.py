@@ -5,8 +5,10 @@ import asyncio
 import hmac
 import json
 import logging
+import os
 import re
 import socket
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,6 +17,7 @@ from aiohttp import ClientSession, ClientTimeout, WSMsgType, web
 
 from . import __version__
 from .adb import Phones
+from .beatmap import BeatMapCache, analyze_file
 from .config import Config
 from .demo import DemoStation
 from . import desktop
@@ -338,6 +341,113 @@ async def resolve_audio_url(app, st: dict) -> tuple[str | None, str]:
     return url, key
 
 
+# ---------------------------------------------------------------- карта трека (офлайн-анализ)
+def schedule_beatmap(app, st: dict) -> None:
+    """Запускает фоновый анализ mp3 для текущего трека (один раз на ключ, параллельно не дублирует)."""
+    key = str(st.get("key") or "")
+    cfg = app["cfg"]
+    if not key or not st.get("has_track") or cfg.demo or not cfg.token:
+        return
+    if app["beatmaps"].get(key) is not None:
+        return
+    tasks = app["beatmap_tasks"]
+    if key in tasks:
+        return
+    prev = app.get("beatmap_key")
+    if prev and prev != key:
+        for k, t in list(tasks.items()):
+            if k != key and not t.done():
+                t.cancel()
+    app["beatmap_key"] = key
+
+    async def run():
+        try:
+            data = await build_beatmap(app, st)
+            if data:
+                app["beatmaps"].put(key, data)
+                await fanout(app, {"type": "beatmap_ready", "key": key})
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.info("Карта трека: анализ не удался (%s)", e)
+        finally:
+            if tasks.get(key) is asyncio.current_task():
+                tasks.pop(key, None)
+
+    tasks[key] = asyncio.create_task(run())
+
+
+async def build_beatmap(app, st: dict) -> dict | None:
+    key = str(st.get("key") or "")
+    if not key:
+        return None
+    tmp_dir = app["cfg"].state_dir / "beatmaps" / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix="track-", suffix=".mp3", dir=tmp_dir)
+    os.close(fd)
+    tmp_path = Path(name)
+    try:
+        downloaded = False
+        for attempt in range(2):
+            try:
+                url, cache_key = await resolve_audio_url(app, st)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.info("Карта трека: ссылка на аудио не получена (%s)", e)
+                url, cache_key = None, ""
+            if not url:
+                return None
+            try:
+                async with app["session"].get(
+                        url, timeout=ClientTimeout(total=None, sock_connect=15, sock_read=60)) as up:
+                    if up.status in (403, 404, 410) and attempt == 0:
+                        app.get("audio_cache", {}).pop(cache_key, None)
+                        continue
+                    if up.status != 200:
+                        log.info("Карта трека: аудио вернуло статус %s", up.status)
+                        return None
+                    with open(tmp_path, "wb") as f:
+                        async for chunk in up.content.iter_chunked(64 * 1024):
+                            f.write(chunk)
+                downloaded = tmp_path.stat().st_size > 2048
+                if downloaded:
+                    break
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                log.info("Карта трека: ошибка загрузки mp3 (%s)", e)
+                if attempt == 0:
+                    app.get("audio_cache", {}).pop(cache_key, None)
+                    continue
+                return None
+        if not downloaded:
+            return None
+        data = await asyncio.to_thread(analyze_file, tmp_path)
+        return data
+    finally:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+async def api_beatmap(request):
+    """GET /api/beatmap?v=<key трека>: готовая карта (200), ещё считается (202) или недоступна (404)."""
+    app = request.app
+    key = (request.query.get("v") or app["hub"].state.get("key") or "").strip()
+    if not key:
+        return web.json_response({"status": "no_track"}, status=404)
+    data = app["beatmaps"].get(key)
+    if data is not None:
+        return web.json_response(data)
+    st = app["hub"].state
+    if st.get("key") == key and st.get("has_track") and not app["cfg"].demo and app["cfg"].token:
+        schedule_beatmap(app, st)
+        return web.json_response({"status": "pending"}, status=202)
+    return web.json_response({"status": "none"}, status=404)
+
+
 async def api_audio(request):
     """Прокси аудио текущего трека: браузер берёт из него данные для спектрограммы (без звука)."""
     app, hub, cfg = request.app, request.app["hub"], request.app["cfg"]
@@ -454,6 +564,11 @@ async def on_startup(app):
 async def on_cleanup(app):
     for task in app.get("tasks", []):
         task.cancel()
+    map_tasks = list(app.get("beatmap_tasks", {}).values())
+    for task in map_tasks:
+        task.cancel()
+    if map_tasks:
+        await asyncio.gather(*map_tasks, return_exceptions=True)
     await app["hub"].close()
     if app.get("session"):
         await app["session"].close()
@@ -464,12 +579,23 @@ def make_app(cfg: Config) -> web.Application:
     app["cfg"] = cfg
     app["hub"] = Hub(lyrics_enabled=cfg.lyrics, demo=cfg.demo, ymusic_token=cfg.token,
                      lyrics_source=cfg.lyrics_source)
-    app["registry"] = DisplayRegistry(cfg.state_dir / "displays.json")
+    app["registry"] = DisplayRegistry(
+        cfg.state_dir / "displays.json",
+        defaults={"viz_activity": cfg.viz_activity, "viz_width": cfg.viz_width,
+                  "hype": cfg.hype, "smart": cfg.smart},
+        force_hype=cfg.hype, force_smart=cfg.smart,
+    )
     app["phones"] = Phones(cfg.port, cfg.adb, cfg.adb_serial, cfg.adb_stay_on)
     app["sockets"] = {}      # id экрана -> множество WebSocket
     app["controllers"] = set()
     app["notices"] = set()   # WebSocket-ы «динамического острова»
+    app["beatmaps"] = BeatMapCache(cfg.state_dir / "beatmaps")
+    app["beatmap_tasks"] = {}  # ключ трека -> asyncio.Task анализа
     app["hub"].listeners.append(lambda msg: fanout(app, msg))
+    async def on_hub_msg(msg):
+        if msg.get("type") == "state":
+            schedule_beatmap(app, msg.get("state") or {})
+    app["hub"].listeners.append(on_hub_msg)
 
     app.router.add_get("/", page("display.html"))
     app.router.add_get("/control", page("control.html"))
@@ -479,6 +605,7 @@ def make_app(cfg: Config) -> web.Application:
     app.router.add_get("/ws/notices", ws_notices)
     app.router.add_get("/api/status", api_status)
     app.router.add_get("/api/audio", api_audio)
+    app.router.add_get("/api/beatmap", api_beatmap)
     app.router.add_post("/api/notice", api_notice)
     app.router.add_post("/api/say", api_say)
     app.router.add_post("/api/command", api_command)

@@ -38,7 +38,7 @@ const KIND = (() => {
   return 'desktop';
 })();
 /* настройки этого экрана приходят с сервера (меняются в панели управления) */
-let cfg = {mode: 'auto', lyrics: true, idle_after_pause: 0, viz: 'both', clock: {seconds: false, h24: true, date: true}};
+let cfg = {mode: 'auto', lyrics: true, idle_after_pause: 0, viz: 'both', viz_activity: 1, viz_width: 1, hype: false, smart: false, clock: {seconds: false, h24: true, date: true}};
 let pausedSince = 0;
 
 function connect() {
@@ -52,6 +52,7 @@ function connect() {
       cfg = {...cfg, ...m.settings, clock: {...cfg.clock, ...(m.settings.clock || {})}};
       manual = null; lastAuto = null; applyView(); applyIdle(); tickClock(); VIZ.sync();
     }
+    else if (m.type === 'beatmap_ready') { VIZ.beatmapReady(m.key); }
     else if (m.type === 'reload') location.reload();
   };
   ws.onclose = () => {
@@ -439,11 +440,21 @@ const VIZ = (() => {
   const VIZ_FORCED = VIZ_VALUES.has(PARAMS.get('viz') || '') ? PARAMS.get('viz') : '';
   const SPECIAL = new Set(['ring', 'wave', 'aurora']);
   const vizMode = () => VIZ_FORCED || cfg.viz || 'both';
+  /* ?hype=1 / ?hype=0 и ?smart=1 / ?smart=0 — принудительно включить/выключить режим (для проверки) */
+  const HYPE_FORCED = PARAMS.get('hype') === '1' ? true : PARAMS.get('hype') === '0' ? false : null;
+  const hypeOn = () => HYPE_FORCED !== null ? HYPE_FORCED : !!cfg.hype;
+  const SMART_FORCED = PARAMS.get('smart') === '1' ? true : PARAMS.get('smart') === '0' ? false : null;
+  const smartOn = () => SMART_FORCED !== null ? SMART_FORCED : !!cfg.smart;
+  const overlayOn = () => hypeOn() || smartOn();
+  // «активность» — чувствительность и амплитуда спектра (0.4..2), «широта» — размах визуализации (0.5..2)
+  const numCfg = (v, def, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+  const activity = () => numCfg(cfg.viz_activity, 1, 0.4, 2);
+  const widthScale = () => numCfg(cfg.viz_width, 1, 0.5, 2);
   // Синхронизация с колонкой: мелкое расхождение догоняем скоростью playbackRate
   // (звук всё равно беззвучный), большое — перемоткой.
-  const SYNC_HARD = 0.6, SYNC_DEAD = 0.025, SYNC_GAIN = 2, SYNC_MAX = 0.25;
+  const SYNC_HARD = 0.6, SYNC_DEAD = 0.012, SYNC_GAIN = 3, SYNC_MAX = 0.20;
   // Сглаживание огибающей во времени: быстрая атака, мягкий спад.
-  const ATTACK_TAU = 0.055, RELEASE_TAU = 0.26;
+  const ATTACK_TAU = 0.042, RELEASE_TAU = 0.20;
   const MIN_DB = -90, MAX_DB = -24;
   let actx = null, analyser = null, freq = null, freqByte = null, power = null, timeBuf = null, timeByte = null;
   let key = '', failedKey = '', blocked = false;
@@ -454,6 +465,51 @@ const VIZ = (() => {
   // Для «волны» и «сияния»
   let waveVal = null, waveRaw = null;
   let energy = {bass: 0, mid: 0, high: 0, all: 0}, prevBass = 0, beat = 0, parts = [];
+  // Для режима басов (hype): отдельно измеряем самый низ (35–180 Гц).
+  const HYPE_LO = 35, HYPE_HI = 180, HYPE_FLOOR = -52, HYPE_CEIL = -22;
+  let hypeBass = 0, hypePrev = 0, hypeBeat = 0;
+  // Тряска кадра как в эдитах: короткий импульс только на удар баса.
+  let shake = {x: 0, y: 0, r: 0, s: 1};
+  // Умный режим (резервный, пока нет офлайн-карты): по трём полосам и их отклонению
+  // от среднего за ~7 с ищем припев; басы включаются только в нём. Признаки пересчитываются
+  // ~20 раз в секунду и переиспользуют уже готовый спектр (power[]).
+  let smartState = 'calm', smartCandidate = 'calm', smartCandidateAt = 0, smartLastAt = 0, smartInit = false;
+  let smartMid = 0, smartHigh = 0, smartFull = 0;
+  let smartBaseMid = 0, smartBaseHigh = 0, smartBaseFull = 0;
+  let smartPrevFull = 0;
+  let smartBassAmt = 0, smartChorusAmt = 0, smartChorusPulse = 0;
+  // Офлайн-карта трека (сервер считает её по mp3 один раз): бас/биты/секции без задержки анализатора.
+  let beatmap = null, beatmapKey = '', beatmapTimer = 0, beatmapTries = 0;
+  let mapReady = false, mapBass = 0, mapBeat = 0, mapHypeAmt = 0, mapBassAmt = 0, mapChorusAmt = 0, mapState = 'calm';
+  let mapIntensity = 1;
+  // ?debug=1 — маленькая панель с настроением, секцией, басом и акцентом (для проверки)
+  const DEBUG = PARAMS.has('debug');
+  let dbgEl = null, dbgAt = 0;
+  function resetMapVals() {
+    mapReady = false; mapBass = 0; mapBeat = 0;
+    mapHypeAmt = 0; mapBassAmt = 0; mapChorusAmt = 0; mapState = 'calm';
+    mapIntensity = 1;
+  }
+  function resetSmart() {
+    smartState = smartCandidate = 'calm';
+    smartCandidateAt = smartLastAt = 0; smartInit = false;
+    smartMid = smartHigh = smartFull = 0;
+    smartBaseMid = smartBaseHigh = smartBaseFull = 0;
+    smartPrevFull = 0;
+    smartBassAmt = smartChorusAmt = smartChorusPulse = 0;
+    if (document.body) document.body.dataset.hypeState = 'calm';
+  }
+  const root = document.documentElement;
+  function setShake(x, y, r, s) {
+    shake.x = x; shake.y = y; shake.r = r; shake.s = s;
+    const still = Math.abs(x) < 0.02 && Math.abs(y) < 0.02 && Math.abs(r) < 0.004 && Math.abs(s - 1) < 0.0004;
+    if (still) { shake.x = shake.y = shake.r = 0; shake.s = 1; root.style.removeProperty('--shake'); return; }
+    root.style.setProperty('--shake',
+      'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,0) rotate(' + r.toFixed(3) + 'deg) scale(' + s.toFixed(4) + ')');
+  }
+  function clearShake() {
+    setShake(0, 0, 0, 1);
+  }
   // Свои «часы» позиции трека: состояние колонки приходит с шагом в секунду и с сетевым
   // дрожанием, поэтому небольшие расхождения плавно подтягиваем скоростью, а не прыжком.
   const CLOCK_SNAP = 0.6, CLOCK_WINDOW = 1.2, CLOCK_MAX = 0.10;
@@ -545,7 +601,7 @@ const VIZ = (() => {
       const src = actx.createMediaElementSource(audio);
       analyser = actx.createAnalyser();
       analyser.fftSize = 4096;               // ~10.8 Гц на бин при 44.1 кГц — низы читаются точнее
-      analyser.smoothingTimeConstant = 0.3;   // лишь лёгкое встроенное усреднение
+      analyser.smoothingTimeConstant = 0.16;  // лёгкое усреднение без заметного отставания
       analyser.minDecibels = MIN_DB;
       analyser.maxDecibels = MAX_DB;
       src.connect(analyser);
@@ -573,12 +629,58 @@ const VIZ = (() => {
     if (waveVal) waveVal.fill(0);
     energy.bass = energy.mid = energy.high = energy.all = 0;
     prevBass = 0; beat = 0; parts = [];
+    hypeBass = 0; hypePrev = 0; hypeBeat = 0;
+    resetSmart();
+    resetMapVals();
+    clearShake();
     if (canvas) canvas.classList.remove('show');
     if (ctx && cvW && cvH) ctx.clearRect(0, 0, cvW, cvH);
+  }
+  function clearBeatmapTimer() {
+    if (beatmapTimer) { clearTimeout(beatmapTimer); beatmapTimer = 0; }
+  }
+  function resetBeatmap() {
+    clearBeatmapTimer();
+    beatmap = null; beatmapKey = ''; beatmapTries = 0;
+    resetMapVals();
+  }
+  function fetchBeatmap(k, immediate) {
+    if (!k) return;
+    clearBeatmapTimer();
+    if (beatmapKey !== k) {
+      beatmapKey = k; beatmap = null; beatmapTries = 0; resetMapVals();
+    }
+    if (beatmap) return;
+    if (immediate) beatmapTries = 0;
+    const attempt = () => {
+      beatmapTimer = 0;
+      if (beatmapKey !== k || beatmap || !st || !st.online || !st.has_track || keyOf(st) !== k) return;
+      const tries = ++beatmapTries;
+      fetch('/api/beatmap?v=' + encodeURIComponent(k), {cache: 'no-store'})
+        .then(r => {
+          if (r.status === 202) {
+            if (tries <= 60) beatmapTimer = setTimeout(attempt, tries < 10 ? 350 : 1000);
+            return null;
+          }
+          return r.ok ? r.json() : null;
+        })
+        .then(m => {
+          if (beatmapKey !== k || !m || !m.bass || !m.step) return;
+          beatmap = m;
+        })
+        .catch(() => {
+          if (beatmapKey === k && tries <= 60) beatmapTimer = setTimeout(attempt, 1200);
+        });
+    };
+    attempt();
+  }
+  function beatmapReady(k) {
+    if (k && k === beatmapKey && !beatmap) fetchBeatmap(k, true);
   }
   function unload() {
     const had = !!key || !!(audio && audio.hasAttribute('src'));
     key = ''; failedKey = ''; blocked = false;
+    resetBeatmap();
     if (audio && had) {
       audio.pause();
       audio.removeAttribute('src');
@@ -589,6 +691,7 @@ const VIZ = (() => {
   function load(k) {
     key = k; failedKey = ''; blocked = false; seekGuard = 0;
     stop();
+    fetchBeatmap(k);
     if (!audio) return;
     audio.pause();
     audio.playbackRate = 1;
@@ -645,9 +748,18 @@ const VIZ = (() => {
     const el = ring || art;
     if (!el) { geomCache = null; return null; }
     const r = el.getBoundingClientRect();
-    const size = Math.min(r.width, r.height);
+    let cx = r.left + r.width / 2, cy = r.top + r.height / 2, size = Math.min(r.width, r.height);
     if (size < 24) { geomCache = null; return null; }
-    geomCache = {cx: r.left + r.width / 2, cy: r.top + r.height / 2, r: (ring ? 0.48 : 0.5) * size};
+    // getBoundingClientRect уже учитывает тряску/зум кадра — возвращаем координаты до трансформации,
+    // иначе кольцо и волны будут «дрожать дважды» относительно canvas.
+    if (shake.x || shake.y || shake.r || shake.s !== 1) {
+      const dx = (cx - cvW / 2 - shake.x) / shake.s, dy = (cy - cvH / 2 - shake.y) / shake.s;
+      const a = -shake.r * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a);
+      cx = cvW / 2 + dx * ca - dy * sa;
+      cy = cvH / 2 + dx * sa + dy * ca;
+      size /= shake.s;
+    }
+    geomCache = {cx, cy, r: (ring ? 0.48 : 0.5) * size};
     return geomCache;
   }
   function countFor(pos, geom) {
@@ -677,7 +789,7 @@ const VIZ = (() => {
     }
     bandN = n;
   }
-  function readSpectrum(dt, n) {
+  function readFreq() {
     // 1. Спектр в децибелах: 4096 точек БПФ, лёгкое встроенное сглаживание.
     if (analyser.getFloatFrequencyData) {
       analyser.getFloatFrequencyData(freq);
@@ -689,6 +801,9 @@ const VIZ = (() => {
       const db = Math.max(MIN_DB - 30, Math.min(0, freq[k]));
       power[k] = Math.pow(10, db / 10);
     }
+  }
+  function readSpectrum(dt, n) {
+    readFreq();
     // 2. Логарифмические полосы: складываем мощность бинов внутри каждой полосы.
     //    Если полоса уже бина — линейно интерполируем между соседними бинами.
     for (let i = 0; i < n; i++) {
@@ -720,12 +835,12 @@ const VIZ = (() => {
     }
   }
   function updateEnergy(dt) {
-    const n = bandN;
+    const n = bandN, amp = activity();
     const c1 = Math.max(1, Math.round(n * 0.34)), c2 = Math.max(c1 + 1, Math.round(n * 0.70));
     let b = 0, m = 0, h = 0;
-    for (let i = 0; i < c1; i++) b += bars[i];
-    for (let i = c1; i < c2; i++) m += bars[i];
-    for (let i = c2; i < n; i++) h += bars[i];
+    for (let i = 0; i < c1; i++) b += Math.min(1, bars[i] * amp);
+    for (let i = c1; i < c2; i++) m += Math.min(1, bars[i] * amp);
+    for (let i = c2; i < n; i++) h += Math.min(1, bars[i] * amp);
     b /= c1; m /= (c2 - c1); h /= Math.max(1, n - c2);
     const sm = (cur, target, up, down) => cur + (target - cur) * (1 - Math.exp(-dt / (target > cur ? up : down)));
     energy.bass = sm(energy.bass, Math.min(1, b * 1.25), 0.06, 0.30);
@@ -737,7 +852,8 @@ const VIZ = (() => {
     beat = Math.max(beat * Math.exp(-dt / 0.34), Math.min(1, kick * 4.5));
   }
   function drawBars(pos) {
-    const n = bandN;
+    const n = bandN, w = widthScale(), amp = activity();
+    const lvl = i => Math.min(1, bars[i] * amp);
     ctx.save();
     ctx.strokeStyle = color;
     ctx.lineCap = 'round';
@@ -747,12 +863,12 @@ const VIZ = (() => {
       const avail = Math.max(40, cvH - top - bottom);
       const step = avail / n;
       ctx.lineWidth = Math.max(1.6, Math.min(3, step * 0.36));
-      const maxLen = Math.max(48, Math.min(160, cvW * 0.13));
+      const maxLen = Math.min(cvW * 0.44, Math.max(48, Math.min(160, cvW * 0.13)) * w);
       const side = left => {
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
           const y = top + avail - (i + 0.5) * step;  // низкие частоты внизу
-          const len = Math.max(2, bars[i] * maxLen);
+          const len = Math.max(2, lvl(i) * maxLen);
           const x0 = left ? 15 : cvW - 15;
           const x1 = left ? x0 + len : x0 - len;
           ctx.moveTo(x0, y); ctx.lineTo(x1, y);
@@ -762,27 +878,29 @@ const VIZ = (() => {
       if (pos === 'left' || pos === 'both') side(true);
       if (pos === 'right' || pos === 'both') side(false);
     } else if (pos === 'bottom') {
-      const m = 18, avail = cvW - m * 2, step = avail / n;
+      const m = 18;
+      const full = cvW - m * 2, avail = Math.max(80, full * Math.min(1, w));
+      const x0 = (cvW - avail) / 2, step = avail / n;
       ctx.lineWidth = Math.max(1.8, Math.min(4, step * 0.42));
-      const maxLen = Math.max(36, Math.min(120, cvH * 0.16));
+      const maxLen = Math.min(cvH * 0.34, Math.max(36, Math.min(120, cvH * 0.16)) * w);
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
-        const x = m + (i + 0.5) * step;
-        const len = Math.max(2, bars[i] * maxLen);
+        const x = x0 + (i + 0.5) * step;
+        const len = Math.max(2, lvl(i) * maxLen);
         ctx.moveTo(x, cvH - 16); ctx.lineTo(x, cvH - 16 - len);
       }
       ctx.stroke();
     } else if (pos === 'bottom-corners') {
-      const cluster = Math.min(cvW * 0.36, 380);
+      const cluster = Math.min(cvW * 0.47, Math.min(cvW * 0.36, 380) * w);
       const m = 18, baseY = cvH - 16, step = cluster / n;
       ctx.lineWidth = Math.max(1.8, Math.min(3.5, step * 0.42));
-      const maxLen = Math.max(36, Math.min(120, cvH * 0.16));
+      const maxLen = Math.min(cvH * 0.34, Math.max(36, Math.min(120, cvH * 0.16)) * w);
       const corner = left => {
         ctx.beginPath();
         for (let i = 0; i < n; i++) {
           const off = (i + 0.5) * step;
           const x = left ? m + off : cvW - m - off;  // низкие частоты у внешних краёв
-          const len = Math.max(2, bars[i] * maxLen);
+          const len = Math.max(2, lvl(i) * maxLen);
           ctx.moveTo(x, baseY); ctx.lineTo(x, baseY - len);
         }
         ctx.stroke();
@@ -793,8 +911,8 @@ const VIZ = (() => {
   }
   // «Кольцо»: радиальный спектр вокруг обложки, низкие частоты внизу, высокие — сверху.
   function drawRing(g) {
-    const n = bandN;
-    const maxLen = Math.max(24, Math.min(92, g.r * 0.46));
+    const n = bandN, w = widthScale(), amp = activity();
+    const maxLen = Math.min(g.r * 0.9, Math.max(24, Math.min(92, g.r * 0.46)) * w);
     const baseR = g.r + Math.max(4, g.r * 0.03);
     const lw = Math.max(1.2, Math.min(2.8, g.r * 0.014));
     ctx.save();
@@ -808,7 +926,7 @@ const VIZ = (() => {
         for (let i = 0; i < n; i++) {
           const f = (i + 0.5) / n;
           const a = Math.PI / 2 - side * f * Math.PI;
-          const len = Math.max(1.5, Math.pow(bars[i], 1.05) * maxLen);
+          const len = Math.max(1.5, Math.pow(Math.min(1, bars[i] * amp), 1.05) * maxLen);
           const c = Math.cos(a), s = Math.sin(a);
           ctx.moveTo(g.cx + c * baseR, g.cy + s * baseR);
           ctx.lineTo(g.cx + c * (baseR + len), g.cy + s * (baseR + len));
@@ -832,7 +950,7 @@ const VIZ = (() => {
     let sumSq = 0;
     for (let i = 0; i < fft; i += 4) sumSq += timeBuf[i] * timeBuf[i];
     const rms = Math.sqrt(sumSq / (fft / 4));
-    const gain = Math.max(1, Math.min(3.6, 0.42 / Math.max(0.06, rms)));
+    const gain = Math.max(1, Math.min(3.6, 0.42 / Math.max(0.06, rms))) * activity();
     const per = fft / N;
     for (let i = 0; i < N; i++) {
       const a = Math.floor(i * per), b = Math.min(fft, Math.max(a + 1, Math.floor((i + 1) * per)));
@@ -847,7 +965,7 @@ const VIZ = (() => {
       waveVal[i] += (t - waveVal[i]) * k;
     }
     ctx.clearRect(0, 0, cvW, cvH);
-    const maxAmp = Math.max(18, Math.min(72, cvH * 0.082));
+    const maxAmp = Math.min(cvH * 0.28, Math.max(18, Math.min(72, cvH * 0.082)) * widthScale());
     const baseY = cvH - Math.max(10, cvH * 0.022);
     const stepX = cvW / (N - 1);
     const yAt = i => baseY - Math.max(-1, Math.min(1, Math.tanh(waveVal[i] * 1.15))) * maxAmp;
@@ -897,7 +1015,7 @@ const VIZ = (() => {
   }
   function drawAurora(dt, now) {
     ensureParts();
-    const t = now / 1000, e = energy, M = Math.max(cvW, cvH);
+    const t = now / 1000, e = energy, M = Math.max(cvW, cvH) * widthScale();
     ctx.clearRect(0, 0, cvW, cvH);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -952,14 +1070,257 @@ const VIZ = (() => {
     }
     ctx.restore();
   }
+  function hypeAmount() {
+    // Заметно проявляется только на треках с сильным низом; на спокойных почти незаметен.
+    return Math.max(0, Math.min(1, (hypeBass - 0.36) / 0.52));
+  }
+  function updateHype(dt) {
+    if (!analyser || !freq || !actx) return;
+    const binHz = (actx.sampleRate / 2) / freq.length;
+    const k0 = Math.max(1, Math.floor(HYPE_LO / binHz));
+    const k1 = Math.min(freq.length - 1, Math.max(k0 + 1, Math.ceil(HYPE_HI / binHz)));
+    let sum = 0, cnt = 0;
+    for (let k = k0; k <= k1; k++) {
+      const db = Math.max(MIN_DB, Math.min(0, freq[k]));
+      sum += Math.pow(10, db / 10); cnt++;
+    }
+    const avgDb = 10 * Math.log10(Math.max(1e-30, sum / Math.max(1, cnt)));
+    const lvl = Math.max(0, Math.min(1, (avgDb - HYPE_FLOOR) / (HYPE_CEIL - HYPE_FLOOR)));
+    const target = Math.pow(lvl, 1.25);
+    hypeBass += (target - hypeBass) * (1 - Math.exp(-dt / (target > hypeBass ? 0.045 : 0.28)));
+    const delta = hypeBass - hypePrev;
+    hypePrev = hypeBass;
+    hypeBeat = Math.max(hypeBeat * Math.exp(-dt / 0.30), Math.max(0, Math.min(1, delta * 6)));
+  }
+  function updateSmart(dt, now) {
+    if (!analyser || !freq || !power || !actx) return;
+    if (smartLastAt && now - smartLastAt < 45) return;  // ~20 Гц: секция меняется медленно
+    const step = smartLastAt ? Math.min(0.25, Math.max(0.02, (now - smartLastAt) / 1000)) : 0.05;
+    smartLastAt = now;
+    const binHz = (actx.sampleRate / 2) / freq.length;
+    const bandDb = (f0, f1, stride) => {
+      const k0 = Math.max(1, Math.floor(f0 / binHz));
+      const k1 = Math.min(freq.length - 1, Math.max(k0 + 1, Math.ceil(f1 / binHz)));
+      let sum = 0, n = 0;
+      for (let k = k0; k <= k1; k += stride) { sum += power[k]; n++; }
+      return 10 * Math.log10(Math.max(1e-30, sum / Math.max(1, n)));
+    };
+    const norm = (db, lo, hi) => Math.max(0, Math.min(1, (db - lo) / (hi - lo)));
+    const low = norm(bandDb(35, 180, 1), -52, -18);
+    const mid = norm(bandDb(180, 2200, 2), -54, -20);
+    const high = norm(bandDb(2200, 9000, 4), -60, -24);
+    const full = low * 0.42 + mid * 0.36 + high * 0.22;
+    const upper = mid * 0.55 + high * 0.45;
+    if (!smartInit) {
+      smartInit = true;
+      smartFull = smartBaseFull = smartPrevFull = full;
+      smartHigh = smartBaseHigh = upper;
+      smartMid = smartBaseMid = low;
+    } else {
+      const aSlow = 1 - Math.exp(-step / 7);   // средний уровень трека за ~7 секунд
+      const aFast = 1 - Math.exp(-step / 0.20);
+      smartBaseFull += (full - smartBaseFull) * aSlow;
+      smartBaseHigh += (upper - smartBaseHigh) * aSlow;
+      smartBaseMid += (low - smartBaseMid) * aSlow;
+      smartFull += (full - smartFull) * aFast;
+      smartHigh += (upper - smartHigh) * aFast;
+      smartMid += (low - smartMid) * aFast;
+    }
+    const riseF = smartFull - smartBaseFull;
+    const riseU = smartHigh - smartBaseHigh;
+    const score = smartFull * 0.45 + Math.max(0, riseF) * 1.0 + smartHigh * 0.45 + Math.max(0, riseU) * 0.5;
+    const target = (smartFull > 0.16 && smartHigh > 0.18 && score >= 0.28) ? 'chorus' : 'calm';
+    if (target !== smartCandidate) { smartCandidate = target; smartCandidateAt = now; }
+    const dwell = target === 'calm' ? 500 : 90;
+    if (smartCandidate !== smartState && now - smartCandidateAt >= dwell) {
+      smartState = smartCandidate;
+      document.body.dataset.hypeState = smartState;
+    }
+    const fullHit = Math.max(0, Math.min(1, (full - smartPrevFull) * 6.0));
+    smartPrevFull = full;
+    smartChorusPulse = Math.max(smartChorusPulse * Math.exp(-step / 0.22), fullHit);
+    const chorusTarget = smartState === 'chorus'
+      ? Math.min(1, 0.38 + 0.62 * Math.max(0, Math.min(1, (low - 0.08) / 0.62))) : 0;
+    const aAmt = 1 - Math.exp(-step / (chorusTarget > smartChorusAmt ? 0.10 : 0.30));
+    smartChorusAmt += (chorusTarget - smartChorusAmt) * aAmt;
+    smartBassAmt = 0;
+  }
+  function mapAt(pos) {
+    if (!beatmap || !beatmap.bass || !beatmap.bass.length) return null;
+    const step = +beatmap.step || 0.04;
+    const n = beatmap.bass.length;
+    let x = pos / step;
+    if (!(x >= 0)) x = 0;
+    const last = n - 1;
+    if (x >= last) {
+      return {
+        bass: +beatmap.bass[last] || 0, beat: +(beatmap.beat ? beatmap.beat[last] : 0) || 0,
+        mid: +(beatmap.mid ? beatmap.mid[last] : 0) || 0, high: +(beatmap.high ? beatmap.high[last] : 0) || 0,
+        state: beatmap.state ? beatmap.state.charCodeAt(last) - 48 : 0,
+      };
+    }
+    const i = Math.floor(x), f = x - i;
+    const lerp = arr => { const a = +arr[i] || 0, b = +arr[i + 1] || 0; return a + (b - a) * f; };
+    return {
+      bass: lerp(beatmap.bass), beat: beatmap.beat ? lerp(beatmap.beat) : 0,
+      mid: beatmap.mid ? lerp(beatmap.mid) : 0, high: beatmap.high ? lerp(beatmap.high) : 0,
+      state: beatmap.state ? beatmap.state.charCodeAt(i) - 48 : 0,
+    };
+  }
+  function sampleBeatmap(dt) {
+    if (!beatmap || !st || !st.online || !st.has_track || keyOf(st) !== beatmapKey) return false;
+    const m = mapAt(targetPos());
+    if (!m) return false;
+    const aA = 1 - Math.exp(-dt / 0.045), aR = 1 - Math.exp(-dt / 0.20);
+    mapBass += (m.bass - mapBass) * (m.bass > mapBass ? aA : aR);
+    mapBeat = m.beat;
+    const wasActive = mapState === 'chorus';
+    mapState = m.state === 2 ? 'chorus' : 'calm';
+    const active = mapState === 'chorus';
+    // Уверенность модели настроения (0.8..1.0): пограничные треки получают чуть
+    // более мягкие эффекты, явно энергичные — полную силу.
+    const mo = beatmap.mood;
+    const rawInt = mo && Number.isFinite(+mo.intensity) ? +mo.intensity : 1;
+    mapIntensity = Math.max(0.75, Math.min(1, rawInt));
+    // Басы включаем только в припеве; даже если в припеве низ не самый громкий,
+    // даём заметный минимум, чтобы эффект не пропадал.
+    const target = active
+      ? Math.min(1, 0.38 + 0.62 * Math.max(0, Math.min(1, (mapBass - 0.08) / 0.62))) : 0;
+    // На входе в припев не разгоняем амплитуду с нуля: первый же акцент должен
+    // вспыхнуть сразу (свет всё равно включается только при beat > порога).
+    if (active && !wasActive) mapBassAmt = Math.max(mapBassAmt, target);
+    const aAmt = 1 - Math.exp(-dt / 0.065), rAmt = 1 - Math.exp(-dt / 0.24);
+    mapBassAmt += (target - mapBassAmt) * (target > mapBassAmt ? aAmt : rAmt);
+    mapHypeAmt = mapBassAmt * mapIntensity;
+    mapChorusAmt = 0;
+    return true;
+  }
+  function overlayState() {
+    if (mapReady) {
+      // в обоих режимах (hype и умный) басы идут только в припеве, тишина/куплеты — без эффектов
+      return (smartOn() || hypeOn()) && mapState === 'chorus' ? 'bass' : 'calm';
+    }
+    if (smartOn()) return (smartState === 'chorus' || smartState === 'bass') ? 'bass' : 'calm';
+    return hypeOn() ? 'bass' : 'calm';
+  }
+  function overlayAmount(state) {
+    if (mapReady) return state === 'bass' ? mapBassAmt * mapIntensity : 0;
+    if (state === 'chorus') return smartChorusAmt;
+    if (state === 'bass') {
+      if (smartOn()) return Math.max(smartBassAmt, smartChorusAmt);
+      return hypeAmount();
+    }
+    return 0;
+  }
+  // Свет и тряска включаются только в момент акцента: между ударами значение ниже порога
+  // (в офлайн-карте импульс затухает за ~0.15 с), поэтому экран не светится заранее.
+  const BEAT_GATE = 0.04;
+  function beatPulse(state) {
+    const v = mapReady ? mapBeat : (state === 'chorus' ? smartChorusPulse : hypeBeat);
+    return Math.max(0, Math.min(1, +v || 0));
+  }
+  function applyHypeShake(dt, now) {
+    // Тряска только на удары: между ними кадр неподвижен (никакого постоянного дрожания).
+    smartChorusPulse *= Math.exp(-dt / 0.24);
+    if (smartChorusPulse < 0.002) smartChorusPulse = 0;
+    const state = overlayState();
+    const amt = overlayAmount(state);
+    if (amt <= 0.01 || state !== 'bass') { setShake(0, 0, 0, 1); return; }
+    const beatVal = beatPulse(state);
+    if (beatVal <= BEAT_GATE) { setShake(0, 0, 0, 1); return; }
+    const eBeat = Math.min(1.2, beatVal * 1.15);
+    const energy = Math.min(1.25, amt * eBeat);
+    if (energy <= 0.015) { setShake(0, 0, 0, 1); return; }
+    const t = now / 1000;
+    const maxPx = Math.max(4, Math.min(15, Math.min(cvW, cvH) * 0.015));
+    const rot = 0.32;
+    const zoom = 1 + 0.020 * energy;
+    const nx = Math.sin(t * 97.3) * 0.55 + Math.sin(t * 61.7 + 1.3) * 0.30 + Math.sin(t * 151.1 + 2.1) * 0.15;
+    const ny = Math.cos(t * 88.9 + 0.7) * 0.55 + Math.sin(t * 53.3 + 2.4) * 0.30 + Math.cos(t * 137.3 + 1.1) * 0.15;
+    const nr = Math.sin(t * 71.9 + 0.4) * 0.7 + Math.sin(t * 113.1 + 2.2) * 0.3;
+    setShake(nx * maxPx * energy, ny * maxPx * energy, nr * rot * energy, zoom);
+  }
+  function drawHype(dt, now) {
+    mapReady = sampleBeatmap(dt);
+    if (!mapReady) {
+      updateHype(dt);
+      if (smartOn()) updateSmart(dt, now);
+    }
+    applyHypeShake(dt, now);
+    const state = overlayState();
+    const amt = overlayAmount(state);
+    if (amt <= 0.01) return;
+    const beat = beatPulse(state);
+    if (beat <= BEAT_GATE) return;  // между ударами не светим экран вовсе
+    const flash = Math.pow(beat, 0.8);
+    const hit = amt * flash;
+    const g = ringGeom();
+    const cx = g ? g.cx : cvW / 2, cy = g ? g.cy : cvH / 2;
+    const base = g ? g.r : Math.min(cvW, cvH) * 0.18;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    // Вспышка вокруг обложки и короткий импульс у нижнего края — только на удар.
+    const R = base * (1.55 + 0.45 * amt + 0.45 * flash);
+    const gr = ctx.createRadialGradient(cx, cy, base * 0.35, cx, cy, R);
+    gr.addColorStop(0, rgba(rgb, 0));
+    gr.addColorStop(0.5, rgba(rgb2, Math.min(0.30, 0.24 * hit)));
+    gr.addColorStop(0.78, rgba(rgb, Math.min(0.24, 0.16 * hit)));
+    gr.addColorStop(1, rgba(rgb, 0));
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, cvW, cvH);
+    const bg = ctx.createLinearGradient(0, cvH * (0.80 - 0.06 * hit), 0, cvH);
+    bg.addColorStop(0, rgba(rgb2, 0));
+    bg.addColorStop(1, rgba(rgb2, Math.min(0.30, 0.22 * hit)));
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, cvW, cvH);
+    ctx.restore();
+  }
+  function updateDebug(now) {
+    if (!DEBUG || now - dbgAt < 200) return;
+    dbgAt = now;
+    if (!dbgEl) {
+      dbgEl = document.createElement('div');
+      dbgEl.id = 'vizDebug';
+      document.body.appendChild(dbgEl);
+    }
+    const parts = [];
+    const mo = beatmap && beatmap.mood;
+    if (beatmap) {
+      const moodStr = mo
+        ? (mo.label === 'energetic' ? 'энергичный' : 'спокойный') + ' p=' + (+mo.energy || 0).toFixed(2) +
+          ' сила=' + (+mo.intensity || 0).toFixed(2) + (mo.tempo ? ' ~' + Math.round(mo.tempo) + ' BPM' : '')
+        : '—';
+      parts.push('карта: ' + moodStr);
+      parts.push('секция: ' + (mapState === 'chorus' ? 'припев' : 'без эффектов') +
+        ' · бас ' + mapBass.toFixed(2) + ' · акцент ' + mapBeat.toFixed(2) +
+        ' · эффект ' + (overlayAmount(overlayState()) * 100).toFixed(0) + '%');
+    } else if (key) {
+      parts.push('карта: строится или недоступна — резервный анализ');
+      const stt = smartOn() ? smartState : overlayState();
+      parts.push('секция: ' + (stt === 'calm' ? 'без эффектов' : stt) +
+        ' · эффект ' + (overlayAmount(overlayState()) * 100).toFixed(0) + '%');
+    } else {
+      parts.push('карта: нет трека');
+    }
+    parts.push('режим: ' + (smartOn() && hypeOn() ? 'умный+hype' : smartOn() ? 'умный' : hypeOn() ? 'hype' : 'выкл') +
+      ' · viz ' + vizMode() + ' · активность ' + activity() + ' · широта ' + widthScale());
+    dbgEl.textContent = parts.join('\n');
+  }
   function draw(now) {
+    updateDebug(now);
     if (!ctx || !analyser) return;
     const dt = Math.min(0.05, Math.max(0.004, (now - lastFrame) / 1000 || 0.016));
     lastFrame = now;
     if ((++frameNo % 120) === 1) readColor();
     const pos = vizMode();
     const style = SPECIAL.has(pos) ? pos : 'bars';
-    if (style === 'wave') { drawWave(dt); return; }
+    const overlay = overlayOn();
+    if (style === 'wave') {
+      if (overlay) readFreq();
+      drawWave(dt);
+      if (overlay) drawHype(dt, now);
+      return;
+    }
     const geom = style === 'ring' ? ringGeom() : null;
     const drawAsRing = style === 'ring' && !!geom;
     const n = style === 'aurora' ? 36 : drawAsRing ? countFor('ring', geom) : countFor(pos === 'ring' ? 'both' : pos);
@@ -972,11 +1333,13 @@ const VIZ = (() => {
     if (style === 'aurora') {
       updateEnergy(dt);
       drawAurora(dt, now);
+      if (overlay) drawHype(dt, now);
       return;
     }
     ctx.clearRect(0, 0, cvW, cvH);
     if (drawAsRing) drawRing(geom);
     else drawBars(pos === 'ring' ? 'both' : pos);
+    if (overlay) drawHype(dt, now);
   }
   function frame(now) {
     raf = 0;
@@ -988,11 +1351,16 @@ const VIZ = (() => {
   function sync() {
     const pos = vizMode();
     if (document.body.dataset.viz !== pos) document.body.dataset.viz = pos;
+    document.body.dataset.hype = hypeOn() ? '1' : '0';
+    document.body.dataset.smart = smartOn() ? '1' : '0';
+    if (!smartOn() && (smartInit || smartState !== 'calm')) resetSmart();
     updateClock();
     if (!canvas || !ctx || !audio) return;
+    if (!overlayOn()) clearShake();
     const disabled = OVERLAY || reduced.matches || pos === 'off';
     if (disabled) {
       if (actx) audio.pause();
+      clearShake();
       unload();
       return;
     }
@@ -1051,6 +1419,7 @@ const VIZ = (() => {
   function seek(t) {
     const now = performance.now();
     clockPos = Math.max(0, +t || 0); clockAt = now; clockRate = 1;
+    mapBeat = 0; mapBass = 0; mapHypeAmt = 0; mapBassAmt = 0; mapChorusAmt = 0; mapReady = false; mapIntensity = 1;
     clockPlaying = !!(st && st.playing);
     clockKey = st ? keyOf(st) : '';
     lastRecvAt = recvAt; lastBase = Math.max(0, +base || 0);
@@ -1060,7 +1429,7 @@ const VIZ = (() => {
     seekGuard = now + 600;
     try { audio.currentTime = clampTime(t); } catch (e) {}
   }
-  return { sync, seek, resize };
+  return { sync, seek, resize, beatmapReady };
 })();
 
 render();

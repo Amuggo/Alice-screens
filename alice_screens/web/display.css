@@ -47,6 +47,19 @@ body.is-playing .backdrop::after{animation:bgbreath 14s ease-in-out infinite alt
     radial-gradient(120% 90% at 50% 40%,transparent 42%,rgba(8,6,12,.42) 100%),
     linear-gradient(to bottom,rgba(10,8,14,.15),rgba(10,8,14,.55));
 }
+/* тряска и зум-панч на басах (hype): управляются переменной --shake из display.js */
+.backdrop,.shade,.viz,.stage{transform:var(--shake,none);transform-origin:50% 50%}
+body[data-hype="1"] .backdrop,
+body[data-hype="1"] .shade,
+body[data-hype="1"] .viz,
+body[data-hype="1"] .stage,
+body[data-smart="1"] .backdrop,
+body[data-smart="1"] .shade,
+body[data-smart="1"] .viz,
+body[data-smart="1"] .stage{will-change:transform}
+@media (prefers-reduced-motion:reduce){
+  .backdrop,.shade,.viz,.stage{transform:none !important}
+}
 
 /* спектрограмма реального звука: рисуется на canvas по краям, под интерфейсом */
 .viz{
@@ -87,30 +100,9 @@ body[data-alice="SPEAKING"] .alice,
 body[data-alice="BUSY"] .alice{display:inline-flex}
 @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(182,144,255,0)}100%{box-shadow:0 0 0 0 rgba(182,144,255,0)}}
 
-/* обложка с пластинкой: без текста песни обложка занимает заметно больше места
+/* обложка: без текста песни занимает заметно больше места
    (и в высоком окне, и в невысоком — вплоть до calc(100vh - запас под элементы плеера)) */
-.art{position:relative;width:min(76vw,54vh,calc(100vh - var(--reserve)),450px);width:min(76vw,54dvh,calc(100dvh - var(--reserve)),450px);aspect-ratio:1;transform:translateX(-11%);flex:none;isolation:isolate;transition:filter .6s ease}
-.slide{
-  position:absolute;top:4%;left:34%;width:92%;height:92%;
-  transition:transform .9s cubic-bezier(.3,.7,.2,1);transform:translateX(-16%);
-}
-.playing .slide{transform:translateX(0)}
-.vinyl{
-  width:100%;height:100%;border-radius:50%;position:relative;
-  background:
-    repeating-radial-gradient(circle,rgba(255,255,255,.05) 0 1px,transparent 1px 4px),
-    conic-gradient(from 30deg,#0c0a10,#2b2635 12%,#0c0a10 25%,#0c0a10 50%,#2b2635 62%,#0c0a10 75%);
-  box-shadow:0 18px 40px rgba(0,0,0,.45);
-  animation:spin 7s linear infinite;animation-play-state:paused;
-}
-.playing .vinyl{animation-play-state:running}
-.vinyl::before{
-  content:"";position:absolute;inset:33%;border-radius:50%;
-  background:var(--cover,none) center/cover,linear-gradient(135deg,#b690ff,#ff9a7a);
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);
-}
-.vinyl::after{content:"";position:absolute;inset:48.5%;border-radius:50%;background:#17141c}
-@keyframes spin{to{transform:rotate(360deg)}}
+.art{position:relative;width:min(76vw,54vh,calc(100vh - var(--reserve)),450px);width:min(76vw,54dvh,calc(100dvh - var(--reserve)),450px);aspect-ratio:1;flex:none;isolation:isolate;transition:filter .6s ease}
 .cover{
   position:absolute;inset:0;z-index:1;border-radius:16px;overflow:hidden;
   background:var(--cover,none) center/cover,linear-gradient(135deg,#5b4a8a,#2a2336);
@@ -301,8 +293,8 @@ button svg{fill:currentColor}
     grid-template-columns:auto minmax(0,1fr);
     grid-template-rows:minmax(0,1fr) auto auto auto auto minmax(0,1fr);
     grid-template-areas:". ." "art meta" "art progress" "art controls" "art volume" ". ."}
-  /* левая колонка ровно по обложке с выступающим на 26% диском: обложка никогда не обрезается краем экрана */
-  .art{--A:min(76vh,340px,42vw);width:var(--A);height:var(--A);grid-area:art;justify-self:start;aspect-ratio:1;transform:none;margin-right:calc(var(--A)*.26)}
+  /* левая колонка ровно по обложке: обложка никогда не обрезается краем экрана */
+  .art{--A:min(76vh,340px,42vw);width:var(--A);height:var(--A);grid-area:art;justify-self:start;aspect-ratio:1;transform:none}
   .meta{grid-area:meta;width:100%}
   .title{font-size:22px}
   .progress{grid-area:progress;width:100%}
@@ -427,10 +419,10 @@ body[data-alice="SPEAKING"] .art::before{
 @keyframes iconpop{from{transform:scale(.55) rotate(-18deg);opacity:.2}to{transform:none;opacity:1}}
 
 @media (prefers-reduced-motion:reduce){
-  .vinyl,.alice .dot,.idle::before,.colon,.backdrop::before,.cover::after,.istatus::before,
+  .alice .dot,.idle::before,.colon,.backdrop::before,.cover::after,.istatus::before,
   .clockbox::before,.clockbox::after,.playing .main,.cover.swap,.txt.swap,.l.cur,
   .main .i-play,.playing .main .i-pause,.is-idle .clockbox,.offline .dot,body.is-playing .backdrop::after{animation:none !important}
-  .slide,.cover,.l,.idle,.backdrop::after,.art,.lyrbtn,.skip,.main,.ring{transition:none}
+  .cover,.l,.idle,.backdrop::after,.art,.lyrbtn,.skip,.main,.ring{transition:none}
   .ring-fg{transition:none}
   .stage:not(.playing) .cover{transform:none}
   .is-idle .idle{transform:none}
@@ -438,3 +430,11 @@ body[data-alice="SPEAKING"] .art::before{
   body[data-alice="LISTENING"] .art::before,
   body[data-alice="SPEAKING"] .art::before{opacity:.8}
 }
+/* ?debug=1 — отладочная панель поверх визуализации */
+#vizDebug{
+  position:fixed;left:12px;bottom:12px;z-index:50;pointer-events:none;
+  max-width:min(520px,calc(100vw - 24px));padding:6px 9px;border-radius:8px;
+  background:rgba(12,10,18,.72);color:#f5f0ea;font:11px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
+  white-space:pre-wrap;border:1px solid rgba(255,255,255,.12);
+}
+html[data-widget] #vizDebug{display:none}

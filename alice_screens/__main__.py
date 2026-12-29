@@ -10,6 +10,7 @@ from pathlib import Path
 from aiohttp import ClientSession, ClientTimeout, web
 
 from . import __version__
+from .beatmap import analyze_file, describe_beatmap
 from .config import load_config
 from .glagol import fetch_devices, print_devices
 from .server import lan_urls, make_app
@@ -39,6 +40,9 @@ def parse_args(argv=None):
     p.add_argument("--widget-size", help="размер виджета, например 520x320 (по умолчанию 480x300)")
     p.add_argument("--widget-pos", help="положение виджета X,Y на главном мониторе (по умолчанию правый нижний угол)")
     p.add_argument("--island", action="store_const", const=True, help="показывать «динамический остров» поверх рабочего стола (Linux)")
+    p.add_argument("--hype", action="store_const", const=True, help="усиленное отображение басов (hype) на всех экранах")
+    p.add_argument("--smart", action="store_const", const=True, help="умный режим: сам определять басы, припев и паузы на всех экранах")
+    p.add_argument("--analyze-track", metavar="FILE", help="проанализировать mp3 и показать настроение, припев и акценты")
     p.add_argument("--list", action="store_true", help="показать колонки аккаунта и выйти")
     p.add_argument("-v", "--verbose", action="store_true")
     p.add_argument("--version", action="version", version=f"alice-screens {__version__}")
@@ -49,6 +53,15 @@ def main(argv=None) -> None:
     args = parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if args.analyze_track:
+        path = Path(args.analyze_track).expanduser()
+        if not path.is_file():
+            sys.exit(f"Файл не найден: {path}")
+        data = analyze_file(path)
+        if data is None:
+            sys.exit("Не удалось проанализировать файл (нужен ffmpeg и аудиодорожка)")
+        print(describe_beatmap(data, path))
+        return
     overrides = {
         "token": args.token, "device_id": args.device_id, "platform": args.platform, "station_ip": args.ip,
         "host": args.host, "port": args.port, "control_key": args.control_key,
@@ -56,6 +69,7 @@ def main(argv=None) -> None:
         "demo": args.demo, "lyrics": False if args.no_lyrics else None, "lyrics_source": args.lyrics_source,
         "adb": args.adb, "adb_serial": args.adb_serial, "adb_stay_on": args.adb_stayon,
         "window": args.window, "fullscreen": args.fullscreen, "island": args.island, "widget": args.widget, "widget_size": args.widget_size, "widget_pos": args.widget_pos,
+        "hype": args.hype, "smart": args.smart,
     }
     try:
         cfg = load_config(args.config, overrides)

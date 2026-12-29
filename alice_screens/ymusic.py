@@ -14,7 +14,7 @@ import time
 
 from aiohttp import ClientSession, ClientTimeout
 
-from .lyrics import clean_title, parse_lrc
+from .lyrics import LRC_TS, clean_title, has_lyrics_text, parse_lrc, sanitize_synced
 
 API = "https://api.music.yandex.net"
 SIGN_KEY = "p93jhgh689SBReK6ghtw62"          # ключ подписи запросов текстов в клиентах Яндекс Музыки
@@ -109,12 +109,17 @@ async def fetch_yandex_lyrics(session: ClientSession, token: str, artist: str, t
     synced = plain = None
     text = await download_lyrics(session, token, tid, "LRC")
     if text:
-        synced = parse_lrc(text) or None
-        if not synced:
-            plain = text.strip() or None
+        parsed = parse_lrc(text)
+        # У части треков (обычно с нецензурной лексикой) Яндекс отдаёт вместо текста
+        # заглушку «...». Считаем её отсутствием текста, чтобы сработал запасной LRCLIB.
+        if any(has_lyrics_text(line) for _, line in parsed):
+            synced = sanitize_synced(parsed)
+        elif not LRC_TS.search(text) and has_lyrics_text(text):
+            plain = text.strip()
     if not (synced or plain):
         text = await download_lyrics(session, token, tid, "TEXT")
-        plain = (text or "").strip() or None
+        candidate = (text or "").strip()
+        plain = candidate if has_lyrics_text(candidate) else None
     if not (synced or plain):
         return None
     if synced and not plain:
